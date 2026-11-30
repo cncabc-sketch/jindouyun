@@ -21,10 +21,11 @@
 
 适合：给自己的设备、脚本、AI 工具准备一个干净的住宅 IP 出口；注册海外服务时先看一眼 IP 干不干净。
 
-> 本项目是 YouTube 频道 **《八戒带你玩科技》** 的配套开源项目，搭建和使用教程见频道视频。
+> 本项目是 YouTube 频道 **《八戒哥科技》** 的配套开源项目，搭建和使用教程见频道视频。
 >
 > 频道主页：[youtube.com/@bajiegekeji](https://www.youtube.com/@bajiegekeji)
 > TG 交流群：https://t.me/bajiewankeji
+> 📺 第 1 集：[我一口气注册了3个Muse账号，全部秒过！没年龄验证、没等待区｜最新Muse注册方法](https://youtu.be/Vhx3PbfrEl4) —— 用筋斗云的住宅 IP 注册 Muse，全过程实录
 > 
 
 ## 界面预览
