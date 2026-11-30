@@ -9,7 +9,7 @@ V1.0.3 是个易用性小升级，基于 AimiliVPN V2.1.5（作者 baoweise-bot�
 ## 说明
 
 - 本项目是 YouTube 频道《八戒带你玩科技》的配套开源项目，搭建和使用教程见频道视频。
-- 频道主页：https://www.youtube.com/@bajiedainikeji
+- 频道主页：https://www.youtube.com/@bajiegekeji
 - TG 交流群：https://t.me/bajiewankeji
 - 原项目：https://github.com/baoweise-bot/aimili-vpngate （GPL-3.0，本项目按相同许可发布）
 - VPNGate 节点是志愿者提供的家用电脑，上下线频繁是常态，不要把它当付费机场用。
