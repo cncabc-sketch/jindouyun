@@ -125,3 +125,23 @@ v2.1.5 一致（原版 README 移至 `docs/UPSTREAM_README.md` 保存）。
     与清除（清除后回退环境变量）。版本号升至 1.0.3，新增
     `ScamalyticsConfigTests` 共 6 个测试覆盖覆盖优先级、部分回退、
     掩码、额度读取与表单存在性。
+
+16. **探测并发预算 connect_budget**（`vpngate_manager.py`、`tests/test_manager_logic.py`）
+    背景：2026-12-06 韩国机（1G 内存）曾被两个管家同探近两千节点的
+    探测压到负载 33、SSH 无响应——每个节点探测都会真起一个 OpenVPN
+    进程，无并发上限时小机器必被压死（借鉴自小恩 VPNGate Box 的
+    connect_budget，用户 2026-12-07 点名先行落地公开版）。新增全局
+    `ProbeBudget`（条件变量实现的名额池）：批量探测
+    `test_multiple_nodes` 的每个 worker、手动单测 `test_node_by_id`、
+    后台纯净度巡检 `auto_check_purity` 与手动 `/api/check_purity`
+    的每次检测都必须先取得名额才执行，超额排队；`connect_node`
+    的切换预检以 priority 取得名额、排在普通探测之前，正式建连的
+    keep-alive 拨号本身不经过预算、永不排队。名额上限由
+    `probe_concurrency_limit()` 每次现读面板设置
+    `probe_concurrency`（存 ui_auth.json，1–10，默认 3），改设置
+    即时生效、连已排队的探测也按新上限放行，无需重启。面板「代理
+    设置」弹窗新增「节点探测并发数」输入框与说明，`/api/state`
+    下发该值、`/api/update_settings` 校验（1–10 整数，缺省保持
+    原值）后保存；原有按批切分与 NODE_PROBE_WORKERS 批次语义不变。
+    版本号升至 1.0.4，新增 `ProbeBudgetTests` 共 4 个测试覆盖
+    默认值、设置生效与越界回退、并发上限、优先插队与名额释放。

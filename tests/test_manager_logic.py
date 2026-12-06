@@ -840,8 +840,8 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertEqual(519, entries[-1]["index"])
 
     def test_web_update_controls_only_expose_stable_main_channel(self) -> None:
-        self.assertEqual("1.0.3", manager.APP_VERSION)
-        self.assertEqual("V1.0.3 筋斗云版", manager.APP_VERSION_LABEL)
+        self.assertEqual("1.0.4", manager.APP_VERSION)
+        self.assertEqual("V1.0.4 筋斗云版", manager.APP_VERSION_LABEL)
         self.assertIn("检测更新", manager.INDEX_HTML)
         self.assertIn("/api/check_update", manager.INDEX_HTML)
         self.assertIn("/tree/main", manager.INDEX_HTML)
@@ -922,7 +922,7 @@ class ManagerLogicTests(unittest.TestCase):
             result = manager.check_latest_release()
 
         self.assertFalse(result["update_available"])
-        self.assertEqual("V1.0.3 筋斗云版", result["current_version_label"])
+        self.assertEqual("V1.0.4 筋斗云版", result["current_version_label"])
 
     def test_latest_release_check_reports_source_update_command(self) -> None:
         release = {"tag_name": "v2.2.0", "draft": False, "prerelease": False}
@@ -1360,6 +1360,78 @@ class ProxyServerConcurrencyTests(unittest.TestCase):
                 target()
 
         self.assertEqual([("first", "first"), ("second", "second")], seen)
+
+
+class ProbeBudgetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        self.data_dir_patch = mock.patch.object(manager, "DATA_DIR", root)
+        self.data_dir_patch.start()
+
+    def tearDown(self) -> None:
+        self.data_dir_patch.stop()
+        self.temp_dir.cleanup()
+
+    def test_probe_concurrency_limit_defaults_to_three(self) -> None:
+        self.assertEqual(3, manager.probe_concurrency_limit())
+
+    def test_probe_concurrency_limit_uses_saved_setting_and_rejects_out_of_range(self) -> None:
+        cfg = manager.load_ui_config()
+        cfg["probe_concurrency"] = 5
+        manager.write_json(manager.DATA_DIR / "ui_auth.json", cfg)
+        self.assertEqual(5, manager.probe_concurrency_limit())
+        cfg["probe_concurrency"] = 99
+        manager.write_json(manager.DATA_DIR / "ui_auth.json", cfg)
+        self.assertEqual(3, manager.probe_concurrency_limit())
+
+    def test_probe_budget_caps_concurrent_probes(self) -> None:
+        budget = manager.ProbeBudget()
+        counter_lock = threading.Lock()
+        state = {"current": 0, "peak": 0}
+
+        def worker() -> None:
+            with budget.acquire():
+                with counter_lock:
+                    state["current"] += 1
+                    state["peak"] = max(state["peak"], state["current"])
+                manager.time.sleep(0.05)
+                with counter_lock:
+                    state["current"] -= 1
+
+        with mock.patch.object(manager, "probe_concurrency_limit", return_value=2):
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+        self.assertEqual(2, state["peak"])
+        self.assertEqual(0, budget.in_use())
+
+    def test_probe_budget_serves_priority_before_queued_probes(self) -> None:
+        budget = manager.ProbeBudget()
+        order: list[str] = []
+
+        def background() -> None:
+            with budget.acquire():
+                order.append("background")
+
+        def priority() -> None:
+            with budget.acquire(priority=True):
+                order.append("priority")
+
+        with mock.patch.object(manager, "probe_concurrency_limit", return_value=1):
+            with budget.acquire():
+                bg_thread = threading.Thread(target=background)
+                bg_thread.start()
+                manager.time.sleep(0.3)
+                prio_thread = threading.Thread(target=priority)
+                prio_thread.start()
+                manager.time.sleep(0.3)
+            bg_thread.join(timeout=10)
+            prio_thread.join(timeout=10)
+        self.assertEqual(["priority", "background"], order)
+        self.assertEqual(0, budget.in_use())
 
 
 if __name__ == "__main__":

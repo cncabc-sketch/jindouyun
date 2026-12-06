@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import json
 import os
@@ -639,6 +640,7 @@ def load_ui_config() -> dict[str, Any]:
             "routing_mode": "auto",
             "force_country": "",
             "routing_ip_type": "all",
+            "probe_concurrency": 3,
             "connection_enabled": True,
             "fixed_node_id": "",
             "favorite_node_ids": [],
@@ -658,7 +660,7 @@ def load_ui_config() -> dict[str, Any]:
                 data = json.loads(auth_file.read_text(encoding="utf-8"))
                 for key, val in data.items():
                     config[key] = val
-                for key in ["host", "port", "proxy_port", "routing_mode", "force_country", "routing_ip_type", "connection_enabled", "fixed_node_id", "favorite_node_ids", "fav_fail_fallback", "discovery_countries"]:
+                for key in ["host", "port", "proxy_port", "routing_mode", "force_country", "routing_ip_type", "probe_concurrency", "connection_enabled", "fixed_node_id", "favorite_node_ids", "fav_fail_fallback", "discovery_countries"]:
                     if key not in data:
                         updated = True
             except Exception:
@@ -685,6 +687,11 @@ def load_ui_config() -> dict[str, Any]:
             normalized_proxy_port = fallback_proxy_port
         if normalized_proxy_port != config.get("proxy_port"):
             config["proxy_port"] = normalized_proxy_port
+            updated = True
+
+        normalized_probe_concurrency = bounded_int(config.get("probe_concurrency"), 3, 1, 10)
+        if normalized_probe_concurrency != config.get("probe_concurrency"):
+            config["probe_concurrency"] = normalized_probe_concurrency
             updated = True
 
         normalized_discovery_countries = normalize_discovery_countries(config.get("discovery_countries"))
@@ -854,6 +861,7 @@ def get_state() -> dict[str, Any]:
     state["routing_mode"] = ui_cfg.get("routing_mode", "auto")
     state["force_country"] = ui_cfg.get("force_country", "")
     state["routing_ip_type"] = ui_cfg.get("routing_ip_type", "all")
+    state["probe_concurrency"] = ui_cfg.get("probe_concurrency", 3)
     state["connection_enabled"] = ui_cfg.get("connection_enabled", True)
     state["fixed_node_id"] = ui_cfg.get("fixed_node_id", "")
     state["favorite_node_ids"] = ui_cfg.get("favorite_node_ids", [])
@@ -2200,6 +2208,66 @@ def reconnect_fixed_node_if_needed(ui_cfg: dict[str, Any]) -> bool:
     finally:
         is_connecting = previous_connecting
 
+def probe_concurrency_limit() -> int:
+    """Effective background-probe budget (connect_budget).
+
+    Reads the panel setting ``probe_concurrency`` from ui_auth.json on
+    every call so a settings change takes effect immediately, including
+    for probes that are already queued.  Defaults to 3; values outside
+    1..10 fall back to the default (``bounded_int`` semantics).
+    """
+    try:
+        value = load_ui_config().get("probe_concurrency")
+    except Exception:
+        value = None
+    return bounded_int(value, 3, 1, 10)
+
+
+class ProbeBudget:
+    """Shared concurrency budget for probe dials (connect_budget).
+
+    At most ``probe_concurrency_limit()`` probe dials may run at the
+    same time across every probing path (node-pool scans, manual node
+    tests, purity sweeps); extra probes queue instead of piling
+    OpenVPN processes onto small VPS hosts until they stall.  The
+    formal connection preflight acquires with priority and is served
+    before queued background probes; the keep-alive connection dial
+    itself never waits on this budget.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._in_use = 0
+        self._priority_waiters = 0
+
+    @contextlib.contextmanager
+    def acquire(self, priority: bool = False):
+        with self._cond:
+            if priority:
+                self._priority_waiters += 1
+            try:
+                while self._in_use >= probe_concurrency_limit() or (
+                    not priority and self._priority_waiters > 0
+                ):
+                    self._cond.wait(timeout=1.0)
+                self._in_use += 1
+            finally:
+                if priority:
+                    self._priority_waiters -= 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._in_use = max(0, self._in_use - 1)
+                self._cond.notify_all()
+
+    def in_use(self) -> int:
+        with self._cond:
+            return self._in_use
+
+
+probe_budget = ProbeBudget()
+
 active_test_indexes = set()
 test_indexes_lock = threading.Lock()
 
@@ -2237,20 +2305,21 @@ def test_node_by_id(node_id: str) -> dict[str, Any]:
     except Exception as e:
         raise RuntimeError(f"Failed to write temp config file: {e}")
 
-    latency = vpn_utils.ping_latency_ms(h, p, fallback_ping)
-    
-    idx = None
-    try:
-        idx = get_free_test_index()
-        ok, message, _ = run_openvpn_until_ready(str(temp_path), keep_alive=False, route_nopull=True, timeout=12, dev=f"tun{idx}")
-    finally:
-        if idx is not None:
-            release_test_index(idx)
+    with probe_budget.acquire():
+        latency = vpn_utils.ping_latency_ms(h, p, fallback_ping)
+
+        idx = None
         try:
-            if temp_path.exists():
-                temp_path.unlink()
-        except Exception:
-            pass
+            idx = get_free_test_index()
+            ok, message, _ = run_openvpn_until_ready(str(temp_path), keep_alive=False, route_nopull=True, timeout=12, dev=f"tun{idx}")
+        finally:
+            if idx is not None:
+                release_test_index(idx)
+            try:
+                if temp_path.exists():
+                    temp_path.unlink()
+            except Exception:
+                pass
 
     temp_node = {
         "id": node_id,
@@ -2328,20 +2397,21 @@ def test_multiple_nodes(node_ids: list[str], target_available: int | None = None
                 "probed_at": time.time(),
             }
             
-        latency = vpn_utils.ping_latency_ms(h, p, fallback_ping)
-        tun_idx = None
-        try:
-            tun_idx = get_free_test_index()
-            dev_name = f"tun{tun_idx}"
-            ok, message, _ = run_openvpn_until_ready(str(temp_path), keep_alive=False, route_nopull=True, timeout=12, dev=dev_name)
-        finally:
-            if tun_idx is not None:
-                release_test_index(tun_idx)
+        with probe_budget.acquire():
+            latency = vpn_utils.ping_latency_ms(h, p, fallback_ping)
+            tun_idx = None
             try:
-                if temp_path.exists():
-                    temp_path.unlink()
-            except Exception:
-                pass
+                tun_idx = get_free_test_index()
+                dev_name = f"tun{tun_idx}"
+                ok, message, _ = run_openvpn_until_ready(str(temp_path), keep_alive=False, route_nopull=True, timeout=12, dev=dev_name)
+            finally:
+                if tun_idx is not None:
+                    release_test_index(tun_idx)
+                try:
+                    if temp_path.exists():
+                        temp_path.unlink()
+                except Exception:
+                    pass
             
         temp_node = {
             "id": node_id,
@@ -2565,7 +2635,8 @@ def auto_check_purity(nodes: list[dict[str, Any]]) -> int:
         ip = str(node.get("ip") or "")
         attempts += 1
         try:
-            result = check_ip_purity(ip)
+            with probe_budget.acquire():
+                result = check_ip_purity(ip)
         except PurityQuotaError:
             print("[纯净度] 纯净度检测额度已用完，后台自动检测本轮停止", flush=True)
             log_to_json("WARNING", "Purity", "纯净度检测额度已用完，后台自动检测本轮停止")
@@ -2723,16 +2794,17 @@ def connect_node(node_id: str) -> str:
             set_state(active_node_latency="切换预检", last_check_message="正在保持当前连接并预检目标节点...")
             test_index = None
             try:
-                test_index = get_free_test_index()
-                preflight_ok, preflight_message, _ = run_openvpn_until_ready(
-                    str(config_path),
-                    keep_alive=False,
-                    route_nopull=True,
-                    timeout=12,
-                    dev=f"tun{test_index}",
-                    cancel_event=cancel_event,
-                    track_pending=True,
-                )
+                with probe_budget.acquire(priority=True):
+                    test_index = get_free_test_index()
+                    preflight_ok, preflight_message, _ = run_openvpn_until_ready(
+                        str(config_path),
+                        keep_alive=False,
+                        route_nopull=True,
+                        timeout=12,
+                        dev=f"tun{test_index}",
+                        cancel_event=cancel_event,
+                        track_pending=True,
+                    )
             finally:
                 if test_index is not None:
                     release_test_index(test_index)
@@ -4770,6 +4842,12 @@ INDEX_HTML = r"""<!doctype html>
         </div>
 
         <div class="form-group" style="margin-bottom: 16px;">
+          <label class="form-label" for="net_probe_concurrency">节点探测并发数</label>
+          <input type="number" id="net_probe_concurrency" class="input-field" required min="1" max="10" placeholder="3">
+          <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">后台扫描节点池时同时进行的探测连接上限，超出的排队等待。内存小的机器（如 1G）建议保持 3 或更低，避免探测把机器压卡；正式连接与节点切换不受此限制。修改后即时生效，无需重启。</div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 16px;">
           <label class="form-label">代理账号认证</label>
           <div style="display: flex; gap: 12px;">
             <input id="net_proxy_user" class="input-field" style="flex: 1; min-width: 0;" placeholder="代理账号（3-32位）" autocomplete="off" />
@@ -6593,6 +6671,7 @@ function openNetworkModal() {
   
   if (state) {
     $("net_proxy_port").value = state.proxy_port || 7928;
+    $("net_probe_concurrency").value = state.probe_concurrency || 3;
     $("net_proxy_user").value = state.proxy_user || "";
     $("net_proxy_pass").value = "";
     selectOptionCard('proxy_mode', state.proxy_mode || "both");
@@ -6622,6 +6701,7 @@ async function saveNetwork(e) {
   successDiv.style.display = "none";
   
   const proxyPort = parseInt($("net_proxy_port").value);
+  const probeConcurrency = parseInt($("net_probe_concurrency").value);
   const proxyUser = ($("net_proxy_user").value || "").trim();
   const proxyPass = $("net_proxy_pass").value || "";
   const proxyMode = $("net_proxy_mode").value || "both";
@@ -6631,6 +6711,12 @@ async function saveNetwork(e) {
   
   if (isNaN(proxyPort) || proxyPort < 1024 || proxyPort > 65535) {
     errorDivEl.textContent = "代理出站端口范围必须在 1024 至 65535 之间";
+    errorDivEl.style.display = "block";
+    return;
+  }
+
+  if (isNaN(probeConcurrency) || probeConcurrency < 1 || probeConcurrency > 10) {
+    errorDivEl.textContent = "节点探测并发数必须在 1 至 10 之间";
     errorDivEl.style.display = "block";
     return;
   }
@@ -6677,6 +6763,7 @@ async function saveNetwork(e) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         proxy_port: proxyPort,
+        probe_concurrency: probeConcurrency,
         proxy_user: proxyUser,
         proxy_pass: proxyPass,
         proxy_mode: proxyMode,
@@ -7609,6 +7696,16 @@ class Handler(BaseHTTPRequestHandler):
                 routing_mode = str(payload.get("routing_mode") or "auto").strip()
                 force_country = normalize_routing_country(payload.get("force_country"), read_nodes())
                 routing_ip_type = str(payload.get("routing_ip_type") or "all").strip()
+                probe_concurrency_raw = payload.get("probe_concurrency")
+                probe_concurrency_value: int | None = None
+                if probe_concurrency_raw is not None:
+                    try:
+                        probe_concurrency_value = int(probe_concurrency_raw)
+                        if not (1 <= probe_concurrency_value <= 10):
+                            raise ValueError()
+                    except (TypeError, ValueError):
+                        self.send_json({"ok": False, "error": "节点探测并发数必须是 1 至 10 之间的整数"}, HTTPStatus.BAD_REQUEST)
+                        return
                 new_proxy_user = str(payload.get("proxy_user") or "").strip()
                 new_proxy_pass = str(payload.get("proxy_pass") or "")
                 new_proxy_mode = normalize_proxy_mode(payload.get("proxy_mode"))
@@ -7652,6 +7749,8 @@ class Handler(BaseHTTPRequestHandler):
                 ui_cfg["routing_mode"] = routing_mode
                 ui_cfg["force_country"] = force_country
                 ui_cfg["routing_ip_type"] = routing_ip_type
+                if probe_concurrency_value is not None:
+                    ui_cfg["probe_concurrency"] = probe_concurrency_value
                 old_proxy_user = str(ui_cfg.get("proxy_user") or "")
                 old_proxy_pass = str(ui_cfg.get("proxy_pass") or "")
                 old_proxy_mode = normalize_proxy_mode(ui_cfg.get("proxy_mode"))
@@ -7950,7 +8049,8 @@ class Handler(BaseHTTPRequestHandler):
                         results[node_id] = {"error": "quota"}
                         continue
                     try:
-                        entry = check_ip_purity(ip)
+                        with probe_budget.acquire():
+                            entry = check_ip_purity(ip)
                     except PurityQuotaError:
                         quota_exceeded = True
                         results[node_id] = {"error": "quota"}
