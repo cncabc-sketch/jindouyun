@@ -25,6 +25,8 @@
 >
 > 频道主页：[youtube.com/@bajiegekeji](https://www.youtube.com/@bajiegekeji)
 > TG 交流群：https://t.me/bajiewankeji
+>  同系列简易版：[盘丝洞](https://github.com/cncabc-sketch/pansidong) —— 给现成节点套住宅 IP，一键安装、新手友好
+> 
 > 📺 第 1 集：[我一口气注册了3个Muse账号，全部秒过！没年龄验证、没等待区｜最新Muse注册方法](https://youtu.be/Vhx3PbfrEl4) —— 用筋斗云的住宅 IP 注册 Muse，全过程实录
 > 
 
