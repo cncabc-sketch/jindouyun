@@ -1292,6 +1292,10 @@ def row_to_node(row: dict[str, str], config_text: str) -> dict[str, Any]:
         "ping": parse_int(row.get("Ping")),
         "speed": parse_int(row.get("Speed")),
         "sessions": parse_int(row.get("NumVpnSessions")),
+        # VPNGate-reported continuous uptime of the volunteer server (ms).
+        # Longer-lived nodes are far less likely to vanish mid-session, so
+        # this feeds both the panel's 存活 column and node selection order.
+        "uptime_ms": parse_int(row.get("Uptime")),
         "owner": "",
         "asn": "",
         "as_name": "",
@@ -2541,14 +2545,34 @@ def schedule_background_refill() -> bool:
 PURITY_SWITCH_LIVE_CHECK_LIMIT = 5
 
 
+def uptime_bucket(node: dict[str, Any]) -> int:
+    """Stability tier from VPNGate-reported uptime: 0 best, 3 unknown.
+
+    Buckets (not raw milliseconds) so a few extra hours never outweigh a
+    large latency gap, while a node alive for a week-plus still beats one
+    that appeared an hour ago at equal purity.
+    """
+    uptime_ms = parse_int(node.get("uptime_ms"))
+    if uptime_ms >= 7 * 24 * 3600 * 1000:
+        return 0
+    if uptime_ms >= 24 * 3600 * 1000:
+        return 1
+    if uptime_ms > 0:
+        return 2
+    return 3
+
+
 def sort_candidates_purity_first(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Order failover candidates: highest known purity first, then lowest latency.
+    """Order failover candidates: purity first, then uptime tier, then latency.
 
     Purity scores come from the 7-day purity cache (keyed by IP). Up to
     PURITY_SWITCH_LIVE_CHECK_LIMIT candidates without a fresh cached score
     (chosen by lowest latency) are checked live so a failover is not decided
     blind; results are written back to the cache. Candidates whose purity is
-    still unknown sort after every scored candidate, ordered by latency.
+    still unknown sort after every scored candidate, ordered by uptime tier
+    then latency. Within equal purity, longer-lived nodes win: a node that
+    has stayed up for days is far less likely to drop and force an IP change
+    mid-session than one that just appeared.
     """
     if not candidates:
         return candidates
@@ -2585,12 +2609,13 @@ def sort_candidates_purity_first(candidates: list[dict[str, Any]]) -> list[dict[
     if dirty:
         save_purity_cache(cache)
 
-    def sort_key(node: dict[str, Any]) -> tuple[int, int, int, int]:
+    def sort_key(node: dict[str, Any]) -> tuple[int, int, int, int, int]:
         score = cached_score(node)
         latency = parse_int(node.get("latency_ms")) or 999999
+        bucket = uptime_bucket(node)
         if score is None:
-            return (1, 0, latency, 0)
-        return (0, -score, latency, -parse_int(node.get("score")))
+            return (1, 0, bucket, latency, 0)
+        return (0, -score, bucket, latency, -parse_int(node.get("score")))
 
     return sorted(candidates, key=sort_key)
 
@@ -4749,6 +4774,7 @@ INDEX_HTML = r"""<!doctype html>
             <th>物理位置</th>
             <th>运营主体 / ISP</th>
             <th style="width: 110px;">纯净度</th>
+            <th style="width: 90px;" title="节点连续在线时长（VPNGate 上报），越久越稳">存活</th>
             <th style="width: 110px;">IP 类型</th>
             <th style="width: 230px;">操作</th>
           </tr>
@@ -5489,6 +5515,12 @@ function stableSortNodes() {
     }
     if (aPurity !== null && bPurity === null) return -1;
     if (aPurity === null && bPurity !== null) return 1;
+    // Equal purity: longer-lived node first (less likely to drop mid-session).
+    const aUptime = Number(a.uptime_ms) || 0;
+    const bUptime = Number(b.uptime_ms) || 0;
+    if (bUptime !== aUptime) {
+      return bUptime - aUptime;
+    }
     const aScore = a.score || 0;
     const bScore = b.score || 0;
     if (bScore !== aScore) {
@@ -5667,7 +5699,7 @@ function render(){
   // Render table rows
   let rowsHtml = "";
   if (currentPageNodes.length === 0) {
-    rowsHtml = `<tr><td colspan="8" style="text-align: center; color: var(--text-secondary); padding: 40px 0;">未找到符合过滤条件的备选节点。</td></tr>`;
+    rowsHtml = `<tr><td colspan="9" style="text-align: center; color: var(--text-secondary); padding: 40px 0;">未找到符合过滤条件的备选节点。</td></tr>`;
   } else {
     rowsHtml = currentPageNodes.map(n=>{
       if (!n) return '';
@@ -5711,6 +5743,7 @@ function render(){
         <td style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(locationTitle)}">${flag ? `<span aria-hidden="true">${esc(flag)}</span> ` : ""}${esc(displayLocation)}</td>
         <td style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(n.owner||n.as_name||"-")}">${esc(n.owner||n.as_name||"-")}</td>
         ${purityCellHtml(n)}
+        ${uptimeCellHtml(n)}
         <td style="white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis;" title="${esc(ipTypeTitle)}">${esc(translateIpType(n.ip_type))}</td>
         <td>
           <div class="table-actions">
@@ -5782,6 +5815,26 @@ async function testNode(btn, id, event){
 let purityCheckingIds = new Set();
 let batchPurityRunning = false;
 let batchPurityStopRequested = false;
+
+function formatUptime(ms) {
+  const v = Number(ms);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  const minutes = Math.floor(v / 60000);
+  if (minutes < 60) return `${Math.max(minutes, 1)}分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}小时`;
+  return `${Math.floor(hours / 24)}天`;
+}
+
+function uptimeCellHtml(n) {
+  const text = formatUptime(n && n.uptime_ms);
+  if (!text) {
+    return `<td><span class="badge not_checked" title="节点未上报存活时长">—</span></td>`;
+  }
+  const ms = Number(n.uptime_ms) || 0;
+  const cls = ms >= 7 * 24 * 3600 * 1000 ? "available" : (ms >= 24 * 3600 * 1000 ? "testing" : "not_checked");
+  return `<td><span class="badge ${cls}" title="节点连续在线 ${esc(text)}（VPNGate 上报），越久越稳，挑节点时同纯净度优先存活久的">${esc(text)}</span></td>`;
+}
 
 function purityCellHtml(n) {
   if (purityCheckingIds.has(n.id)) {

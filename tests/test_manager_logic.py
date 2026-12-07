@@ -748,7 +748,7 @@ class ManagerLogicTests(unittest.TestCase):
 
     def test_node_table_contains_latency_country_panel_and_test_action(self) -> None:
         self.assertIn('<th style="width: 125px;">延迟</th>', manager.INDEX_HTML)
-        self.assertIn('colspan="8"', manager.INDEX_HTML)
+        self.assertIn('colspan="9"', manager.INDEX_HTML)
         self.assertIn('class="country-option-input"', manager.INDEX_HTML)
         self.assertIn('${testBtn}', manager.INDEX_HTML)
 
@@ -840,8 +840,8 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertEqual(519, entries[-1]["index"])
 
     def test_web_update_controls_only_expose_stable_main_channel(self) -> None:
-        self.assertEqual("1.0.4", manager.APP_VERSION)
-        self.assertEqual("V1.0.4 筋斗云版", manager.APP_VERSION_LABEL)
+        self.assertEqual("1.0.5", manager.APP_VERSION)
+        self.assertEqual("V1.0.5 筋斗云版", manager.APP_VERSION_LABEL)
         self.assertIn("检测更新", manager.INDEX_HTML)
         self.assertIn("/api/check_update", manager.INDEX_HTML)
         self.assertIn("/tree/main", manager.INDEX_HTML)
@@ -922,7 +922,7 @@ class ManagerLogicTests(unittest.TestCase):
             result = manager.check_latest_release()
 
         self.assertFalse(result["update_available"])
-        self.assertEqual("V1.0.4 筋斗云版", result["current_version_label"])
+        self.assertEqual("V1.0.5 筋斗云版", result["current_version_label"])
 
     def test_latest_release_check_reports_source_update_command(self) -> None:
         release = {"tag_name": "v2.2.0", "draft": False, "prerelease": False}
@@ -1199,6 +1199,57 @@ class PuritySourceTests(unittest.TestCase):
     def test_panel_sorts_nodes_by_purity(self) -> None:
         self.assertIn("function nodePurityScore", manager.INDEX_HTML)
         self.assertIn("bPurity - aPurity", manager.INDEX_HTML)
+
+    def test_row_to_node_parses_uptime(self) -> None:
+        row = {
+            "HostName": "public-vpn-1",
+            "IP": "203.0.113.10",
+            "Score": "1000",
+            "Ping": "20",
+            "Speed": "1000000",
+            "CountryLong": "Japan",
+            "CountryShort": "JP",
+            "NumVpnSessions": "3",
+            "Uptime": "3855284438",
+        }
+        node = manager.row_to_node(row, "remote 203.0.113.10 1194 udp\n")
+        self.assertEqual(3855284438, node["uptime_ms"])
+        row.pop("Uptime")
+        node = manager.row_to_node(row, "remote 203.0.113.10 1194 udp\n")
+        self.assertEqual(0, node["uptime_ms"])
+
+    def test_uptime_bucket_tiers(self) -> None:
+        day = 24 * 3600 * 1000
+        self.assertEqual(0, manager.uptime_bucket({"uptime_ms": 44 * day}))
+        self.assertEqual(0, manager.uptime_bucket({"uptime_ms": 7 * day}))
+        self.assertEqual(1, manager.uptime_bucket({"uptime_ms": 3 * day}))
+        self.assertEqual(2, manager.uptime_bucket({"uptime_ms": 2 * 3600 * 1000}))
+        self.assertEqual(3, manager.uptime_bucket({"uptime_ms": 0}))
+        self.assertEqual(3, manager.uptime_bucket({}))
+
+    def test_sort_candidates_prefers_longer_uptime_at_equal_purity(self) -> None:
+        now = int(manager.time.time())
+        day = 24 * 3600 * 1000
+        cache = {
+            "203.0.113.1": {"source": "scamalytics", "checked_at": now, "score": 95},
+            "203.0.113.2": {"source": "scamalytics", "checked_at": now, "score": 95},
+            "203.0.113.3": {"source": "scamalytics", "checked_at": now, "score": 97},
+        }
+        candidates = [
+            {"id": "young-fast", "ip": "203.0.113.1", "latency_ms": 100, "uptime_ms": 2 * 3600 * 1000, "score": 10},
+            {"id": "old-slow", "ip": "203.0.113.2", "latency_ms": 900, "uptime_ms": 44 * day, "score": 10},
+            {"id": "cleaner-young", "ip": "203.0.113.3", "latency_ms": 500, "uptime_ms": 3600 * 1000, "score": 10},
+        ]
+        with mock.patch.object(manager, "load_purity_cache", return_value=cache):
+            ordered = manager.sort_candidates_purity_first(candidates)
+        # Purity stays primary; at equal purity the long-lived node wins
+        # over the faster but just-appeared one.
+        self.assertEqual(["cleaner-young", "old-slow", "young-fast"], [n["id"] for n in ordered])
+
+    def test_panel_shows_uptime_column(self) -> None:
+        self.assertIn("function formatUptime", manager.INDEX_HTML)
+        self.assertIn("function uptimeCellHtml", manager.INDEX_HTML)
+        self.assertIn("存活", manager.INDEX_HTML)
 
 
 class ScamalyticsConfigTests(unittest.TestCase):
