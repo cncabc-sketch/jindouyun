@@ -83,6 +83,14 @@ bash install.sh
 - 注册重要账号前，先在面板里点一下节点的「检测纯净度」，分数高再用
 - **纯净度数据源（可选）**：在 [Scamalytics](https://scamalytics.com) 申请免费 API（每月 5,000 次），在面板「网关设置与自检 → IP 纯净度数据源」里把欢迎邮件里的 user / key / 接口主机填进去即可（保存立即生效；也可用环境变量 `SCAMALYTICS_API_USER`、`SCAMALYTICS_API_KEY`、`SCAMALYTICS_API_HOST` 注入，面板保存优先），纯净度即改为按欺诈分计算（纯净度 = 100 − 欺诈分），比 proxycheck.io 的「当过代理就扣分」更能区分节点；不配置则沿用原数据源。本地另有每日 150 次的用量上限保护免费额度
 
+## 服务器推荐
+
+本项目一台 VPS 就能跑。以下为博主在用的商家推荐链接，通过链接购买博主可获得少量返佣，不影响你的价格。
+
+| 商家 | 特点 | 链接 |
+| --- | --- | --- |
+| 搬瓦工 BandwagonHost | 老牌 VPS 商家，有 CN2 GIA 等对国内友好的线路，低价入门款就够跑本项目 | [进入官网](https://bandwagonhost.com/aff.php?aff=86437) |
+
 ## 致谢与许可
 
 - 本项目基于 **AimiliVPN**（作者 [baoweise-bot](https://github.com/baoweise-bot)）v2.1.5 二次开发，原项目文档保留在 [docs/UPSTREAM_README.md](docs/UPSTREAM_README.md)
