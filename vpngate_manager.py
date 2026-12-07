@@ -4692,6 +4692,7 @@ INDEX_HTML = r"""<!doctype html>
     <select id="status_filter">
       <option value="all">全部节点</option>
       <option value="available">可用节点</option>
+      <option value="not_checked">待检测节点</option>
       <option value="testing">检测中</option>
       <option value="unavailable">失效节点</option>
     </select>
@@ -5483,6 +5484,9 @@ function getFilteredNodes() {
       }
     }
     if (selectedStatus === "available" && n.probe_status !== "available" && !n.active) {
+      return false;
+    }
+    if (selectedStatus === "not_checked" && (n.probe_status !== "not_checked" || n.active)) {
       return false;
     }
     if (selectedStatus === "testing" && n.probe_status !== "testing") {
