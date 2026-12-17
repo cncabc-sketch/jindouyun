@@ -2105,7 +2105,7 @@ def library_batch_check(country: str = "", ip_type: str = "any") -> None:
 
 # ---------------------------------------------------------------- HTTP：面板 + 驱动 API
 def api_client_allowed(client_ip: str) -> bool:
-    if client_ip in ("127.0.0.1", "::1"):
+    if client_ip in ("127.0.0.1", "::1") or client_ip.startswith("::ffff:127."):
         return True
     return client_ip in CONFIG.get("api_whitelist", [])
 
