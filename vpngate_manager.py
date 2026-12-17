@@ -6769,8 +6769,9 @@ def main() -> None:
             "blacklisted_nodes": 0,
         },
     )
-    # V2：老单连接默认停用（多出口引擎接管 7928 起的代理口）；
-    # 仅当旧配置显式 connection_enabled=true 且未迁移时才启动老网关。
+    # V2：先迁移老配置（停用老单连接），再决定是否启动老网关，
+    # 避免老网关抢占出口 1 的 7928 端口。
+    _migrate_legacy_config()
     _legacy_enabled = bool(load_ui_config().get("connection_enabled", False))
     if _legacy_enabled:
         threading.Thread(target=proxy_server.start_proxy_server, args=(LOCAL_PROXY_HOST, LOCAL_PROXY_PORT), daemon=True).start()
