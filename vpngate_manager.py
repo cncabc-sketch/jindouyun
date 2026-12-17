@@ -6542,8 +6542,9 @@ def _engine_boot() -> None:
 
 def _exit_payload() -> dict[str, Any]:
     ee = exits_engine
-    with ee.LOCK:
-        exits = [ee.exit_public(e) for e in sorted(ee.EXITS.values(), key=lambda x: x["id"])]
+    # 不持锁读快照：出口连接中持锁时间长，面板/API 不能被堵住
+    if True:
+        exits = [ee.exit_public(e) for e in sorted(list(ee.EXITS.values()), key=lambda x: x["id"])]
         for item in exits:
             e = ee.EXITS[item["id"]]
             user, pw = ee.effective_proxy_auth(e)
@@ -6668,8 +6669,7 @@ def v1_dispatch(handler: Any, method: str) -> None:
     try:
         if method == "GET":
             if path == "/api/v1/exits":
-                with ee.LOCK:
-                    data = [ee.exit_public(e) for e in sorted(ee.EXITS.values(), key=lambda x: x["id"])]
+                data = [ee.exit_public(e) for e in sorted(list(ee.EXITS.values()), key=lambda x: x["id"])]
                 handler.send_json({"ok": True, "exits": data, "exit_count": ee.CONFIG.get("exit_count")})
                 return
             if path == "/api/v1/nodes":
