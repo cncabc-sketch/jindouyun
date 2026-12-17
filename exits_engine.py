@@ -1589,6 +1589,16 @@ def switch_exit(n: int, node_id: str) -> dict:
             res["error"] = (f"该 IP 已被 {_owner} 号口使用"
                             f"（{node.get('ip', '')}，节点 {node_id}，IP 排他）")
             return res
+        # 手动切换不受选线国家锁：策略国家跟随所选节点，避免出口国验收误杀
+        _node_cc = node.get("country") or node_country(node_id)
+        if _node_cc:
+            _pol = dict((CONFIG.get("policies", {}) or {}).get(str(n)) or {})
+            if _pol.get("country") != _node_cc:
+                _pol["country"] = _node_cc
+                _pol.setdefault("ip_type", "any")
+                _pol.setdefault("mode", "auto")
+                CONFIG.setdefault("policies", {})[str(n)] = _pol
+                save_config()
         old = e["node_id"]
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         e["status"] = "switching"
@@ -2230,6 +2240,8 @@ def set_exit_fixed(n: int, node_id: str) -> tuple[bool, str]:
                                f"（{node.get('ip', '')}），无法固定到节点 {node_id}")
             pol["mode"] = "fixed"
             pol["fixed_node_id"] = node_id
+            if node.get("country"):
+                pol["country"] = node["country"]
             CONFIG.setdefault("policies", {})[str(n)] = pol
             save_config()
             log(f"[出口{n}] 固定模式：钉死节点 {node_id}")
