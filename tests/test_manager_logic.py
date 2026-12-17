@@ -747,10 +747,10 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertIn("保留 0 个", state["last_fetch_message"])
 
     def test_node_table_contains_latency_country_panel_and_test_action(self) -> None:
-        self.assertIn('<th style="width: 125px;">延迟</th>', manager.INDEX_HTML)
-        self.assertIn('colspan="9"', manager.INDEX_HTML)
-        self.assertIn('class="country-option-input"', manager.INDEX_HTML)
-        self.assertIn('${testBtn}', manager.INDEX_HTML)
+        self.assertIn('<th>延迟</th>', manager.INDEX_HTML)
+        self.assertIn('切到出口', manager.INDEX_HTML)
+        self.assertIn('id="fCountry"', manager.INDEX_HTML)
+        self.assertIn('批量检测本页', manager.INDEX_HTML)
 
     def test_web_dashboard_has_browser_freeze_safeguards(self) -> None:
         self.assertNotIn("backdrop-filter", manager.LOGIN_HTML)
@@ -758,37 +758,22 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertNotIn("background-attachment: fixed", manager.INDEX_HTML)
         self.assertIn("@media (prefers-reduced-motion: reduce)", manager.LOGIN_HTML)
         self.assertIn("@media (prefers-reduced-motion: reduce)", manager.INDEX_HTML)
-        self.assertIn("const pageSize = 50;", manager.INDEX_HTML)
-        self.assertIn('id="pagination_container"', manager.INDEX_HTML)
-        self.assertIn('paginationContainer.style.display = totalPages > 1 ? "flex" : "none";', manager.INDEX_HTML)
-        self.assertIn("const MAX_RENDERED_LOG_LINES = 300;", manager.INDEX_HTML)
-        self.assertIn("nodesRequestPromise", manager.INDEX_HTML)
-        self.assertIn("backgroundPollInFlight", manager.INDEX_HTML)
-        self.assertIn('let lastNodesSnapshotSignature = "";', manager.INDEX_HTML)
-        self.assertIn("if (signature === lastNodesSnapshotSignature) return false;", manager.INDEX_HTML)
-        self.assertIn('typeof document.hidden !== "boolean" || !document.hidden', manager.INDEX_HTML)
+        self.assertIn("const PAGE_SIZE = 20;", manager.INDEX_HTML)
+        self.assertIn("poolPage", manager.INDEX_HTML)
+        self.assertIn("document.hidden", manager.INDEX_HTML)
         self.assertEqual(500, manager.WEB_LOG_MAX_ENTRIES)
 
     def test_web_dashboard_has_cross_browser_interaction_safeguards(self) -> None:
         self.assertNotIn("fonts.googleapis.com", manager.LOGIN_HTML)
         self.assertNotIn("fonts.googleapis.com", manager.INDEX_HTML)
         self.assertIn('const pwd = document.getElementById("password").value;', manager.LOGIN_HTML)
-        self.assertIn('const password = $("cred_password").value;', manager.INDEX_HTML)
         self.assertIn("function fetchWithTimeout", manager.LOGIN_HTML)
-        self.assertIn("function fetchWithTimeout", manager.INDEX_HTML)
-        self.assertNotIn("await fetch(", manager.INDEX_HTML)
-        self.assertIn('role="dialog" aria-modal="true"', manager.INDEX_HTML)
-        self.assertIn('aria-label="关闭网页安全设置"', manager.INDEX_HTML)
-        self.assertIn('class="option-card active" data-value="auto" aria-pressed="true"', manager.INDEX_HTML)
+        self.assertIn("AbortController", manager.INDEX_HTML)
+        self.assertIn("function esc(", manager.INDEX_HTML)
         self.assertNotIn('class="vps-recommend-tab"', manager.INDEX_HTML)
         self.assertNotIn('vps_recommend_modal', manager.INDEX_HTML)
         self.assertIn('https://t.me/bajiewankeji', manager.INDEX_HTML)
-        self.assertIn('position: static;', manager.INDEX_HTML)
-        self.assertIn('-webkit-overflow-scrolling: touch;', manager.INDEX_HTML)
-        self.assertIn('formatUrlHost(window.location.hostname)', manager.INDEX_HTML)
-        self.assertNotIn('id="status" class="status" style="display: none;"', manager.INDEX_HTML)
-        self.assertIn('${esc(localProxy)}', manager.INDEX_HTML)
-        self.assertIn('${esc(statusMessage)}', manager.INDEX_HTML)
+        self.assertIn('@media(max-width:900px)', manager.INDEX_HTML)
 
     def test_dashboard_javascript_is_valid(self) -> None:
         if not shutil.which("node"):
@@ -840,15 +825,12 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertEqual(519, entries[-1]["index"])
 
     def test_web_update_controls_only_expose_stable_main_channel(self) -> None:
-        self.assertEqual("1.0.6", manager.APP_VERSION)
-        self.assertEqual("V1.0.6 筋斗云版", manager.APP_VERSION_LABEL)
-        self.assertIn("检测更新", manager.INDEX_HTML)
+        self.assertEqual("2.0.0", manager.APP_VERSION)
+        self.assertEqual("V2.0.0 筋斗云版", manager.APP_VERSION_LABEL)
+        self.assertIn("检查更新", manager.INDEX_HTML)
         self.assertIn("/api/check_update", manager.INDEX_HTML)
-        self.assertIn("/tree/main", manager.INDEX_HTML)
-        self.assertIn("/releases/latest", manager.INDEX_HTML)
         self.assertNotIn("/tree/bate", manager.INDEX_HTML)
         self.assertNotIn(">测试版<", manager.INDEX_HTML)
-        self.assertIn('id="deployment_mode_label"', manager.INDEX_HTML)
 
     def test_installer_updates_only_from_main(self) -> None:
         install_text = (manager.ROOT_DIR / "install.sh").read_text(encoding="utf-8")
@@ -922,7 +904,7 @@ class ManagerLogicTests(unittest.TestCase):
             result = manager.check_latest_release()
 
         self.assertFalse(result["update_available"])
-        self.assertEqual("V1.0.6 筋斗云版", result["current_version_label"])
+        self.assertEqual("V2.0.0 筋斗云版", result["current_version_label"])
 
     def test_latest_release_check_reports_source_update_command(self) -> None:
         release = {"tag_name": "v2.2.0", "draft": False, "prerelease": False}
@@ -1197,8 +1179,8 @@ class PuritySourceTests(unittest.TestCase):
             self.assertTrue(manager.purity_entry_fresh(proxycheck_entry, now))
 
     def test_panel_sorts_nodes_by_purity(self) -> None:
-        self.assertIn("function nodePurityScore", manager.INDEX_HTML)
-        self.assertIn("bPurity - aPurity", manager.INDEX_HTML)
+        self.assertIn("按纯净度排序", manager.INDEX_HTML)
+        self.assertIn("shared_risk", manager.INDEX_HTML)
 
     def test_row_to_node_parses_uptime(self) -> None:
         row = {
@@ -1247,9 +1229,8 @@ class PuritySourceTests(unittest.TestCase):
         self.assertEqual(["cleaner-young", "old-slow", "young-fast"], [n["id"] for n in ordered])
 
     def test_panel_shows_uptime_column(self) -> None:
-        self.assertIn("function formatUptime", manager.INDEX_HTML)
-        self.assertIn("function uptimeCellHtml", manager.INDEX_HTML)
         self.assertIn("存活", manager.INDEX_HTML)
+        self.assertIn("uptime", manager.INDEX_HTML)
 
 
 class ScamalyticsConfigTests(unittest.TestCase):
@@ -1323,11 +1304,10 @@ class ScamalyticsConfigTests(unittest.TestCase):
                 self.assertEqual(0, manager.scamalytics_quota_used_today())
 
     def test_panel_html_has_scamalytics_form(self) -> None:
-        self.assertIn('id="scam_user"', manager.INDEX_HTML)
-        self.assertIn('id="scam_key"', manager.INDEX_HTML)
-        self.assertIn('id="scam_host"', manager.INDEX_HTML)
-        self.assertIn("function saveScamalyticsConfig", manager.INDEX_HTML)
-        self.assertIn("function populateScamalyticsForm", manager.INDEX_HTML)
+        self.assertIn('id="scamUser"', manager.INDEX_HTML)
+        self.assertIn('id="scamKey"', manager.INDEX_HTML)
+        self.assertIn('id="scamHost"', manager.INDEX_HTML)
+        self.assertIn("/api/scamalytics_config", manager.INDEX_HTML)
 
 
 class ProxyServerConcurrencyTests(unittest.TestCase):

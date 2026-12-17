@@ -61,6 +61,7 @@ class DualStackHTTPServer(ThreadingHTTPServer):
 
 import vpn_utils
 import proxy_server
+import exits_engine  # V2 多出口子系统
 import snapshot_utils
 
 def env_int(name: str, default: int, min_value: int | None = None, max_value: int | None = None) -> int:
@@ -142,7 +143,7 @@ UPDATE_COMMAND = (
 )
 
 ROOT_DIR = Path(sys.executable).resolve().parent if globals().get("__compiled__") else Path(__file__).resolve().parent
-DEFAULT_APP_VERSION = "1.0.3"
+DEFAULT_APP_VERSION = "2.0.0"
 try:
     _version_text = (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip()
 except OSError:
@@ -632,7 +633,7 @@ def load_ui_config() -> dict[str, Any]:
         auth_file = DATA_DIR / "ui_auth.json"
         config = {
             "username": "",
-            "secret_path": "EJsW2EeBo9lY",
+            "secret_path": "",
             "password": "",
             "host": UI_HOST,
             "port": UI_PORT,
@@ -641,7 +642,7 @@ def load_ui_config() -> dict[str, Any]:
             "force_country": "",
             "routing_ip_type": "all",
             "probe_concurrency": 3,
-            "connection_enabled": True,
+            "connection_enabled": False,
             "fixed_node_id": "",
             "favorite_node_ids": [],
             "fav_fail_fallback": False,
@@ -672,6 +673,10 @@ def load_ui_config() -> dict[str, Any]:
             
         if not config.get("password"):
             config["password"] = generate_random_password()
+            updated = True
+        # 安全后缀：为空或仍是上游公开默认值时，轮换为随机值（V2 安全修复）
+        if not config.get("secret_path") or config.get("secret_path") == "EJsW2EeBo9lY":
+            config["secret_path"] = generate_random_password()
             updated = True
 
         normalized_port = bounded_int(config.get("port"), UI_PORT, 1, 65535)
@@ -855,7 +860,7 @@ def get_state() -> dict[str, Any]:
     ui_cfg = load_ui_config()
     state["username"] = ui_cfg.get("username", "admin")
     state["port"] = ui_cfg.get("port", 8787)
-    state["secret_path"] = ui_cfg.get("secret_path", "EJsW2EeBo9lY")
+    state["secret_path"] = ui_cfg.get("secret_path", "")
     state["password_set"] = bool(ui_cfg.get("password"))
     state["proxy_port"] = ui_cfg.get("proxy_port", 7928)
     state["routing_mode"] = ui_cfg.get("routing_mode", "auto")
@@ -3534,3560 +3539,1631 @@ LOGIN_HTML = r"""<!DOCTYPE html>
 </html>
 """
 
-INDEX_HTML = r"""<!doctype html>
+INDEX_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>筋斗云 JindouYun 节点池管理系统</title>
-  <style>
-    :root {
-      --bg-dark: #0b0f19;
-      --bg-surface: rgba(22, 30, 49, 0.94);
-      --bg-surface-hover: rgba(30, 41, 67, 0.85);
-      --border-color: rgba(255, 255, 255, 0.08);
-      --border-color-hover: rgba(99, 102, 241, 0.35);
-      --text-primary: #f3f4f6;
-      --text-secondary: #9ca3af;
-      --primary: #6366f1;
-      --primary-gradient: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-      --primary-hover: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
-      --success: #10b981;
-      --success-gradient: linear-gradient(135deg, #34d399 0%, #059669 100%);
-      --danger: #f43f5e;
-      --danger-gradient: linear-gradient(135deg, #fb7185 0%, #e11d48 100%);
-      --warning: #f59e0b;
-      --warning-gradient: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
-      --active-row-bg: rgba(16, 185, 129, 0.06);
-      --active-row-border: rgba(16, 185, 129, 0.25);
-    }
-
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background-color: var(--bg-dark);
-      background-image: 
-        radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
-        radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
-        radial-gradient(at 50% 100%, rgba(79, 70, 229, 0.05) 0px, transparent 50%);
-      color: var(--text-primary);
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    header {
-      padding: 16px 32px;
-      background: rgba(11, 15, 25, 0.97);
-      border-bottom: 1px solid var(--border-color);
-      display: flex;
-      justify-content: space-between;
-      gap: 16px;
-      align-items: center;
-      position: sticky;
-      top: 0;
-      z-index: 100;
-    }
-
-    .brand {
-      display: flex;
-      flex-direction: column;
-    }
-
-    h1 {
-      font-size: 20px;
-      font-weight: 700;
-      margin: 0;
-      background: linear-gradient(135deg, #a5b4fc 0%, #6366f1 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      letter-spacing: -0.5px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .status {
-      font-size: 13px;
-      color: var(--text-secondary);
-      margin-top: 4px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--success);
-      box-shadow: 0 0 10px var(--success);
-      display: inline-block;
-    }
-
-    .btn-group {
-      display: flex;
-      gap: 12px;
-    }
-
-    button, .btn-telegram, .btn-tg-group {
-      height: 38px;
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 0 16px;
-      font-weight: 600;
-      font-size: 13px;
-      cursor: pointer;
-      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      background: rgba(255, 255, 255, 0.04);
-      color: var(--text-primary);
-      white-space: nowrap;
-      text-decoration: none;
-      box-sizing: border-box;
-    }
-
-    button:hover {
-      background: rgba(255, 255, 255, 0.08);
-      border-color: rgba(255, 255, 255, 0.15);
-      transform: translateY(-1px);
-    }
-
-    .btn-telegram {
-      background: rgba(255, 0, 51, 0.12);
-      border: 1px solid rgba(255, 0, 51, 0.35);
-      color: #ff5147;
-    }
-
-    .btn-telegram:hover {
-      background: rgba(255, 0, 51, 0.22);
-      border-color: rgba(255, 0, 51, 0.55);
-      color: #ff5147;
-      transform: translateY(-1px);
-    }
-
-    .btn-tg-group {
-      background: rgba(34, 158, 217, 0.12);
-      border: 1px solid rgba(34, 158, 217, 0.35);
-      color: #37aee2;
-    }
-
-    .btn-tg-group:hover {
-      background: rgba(34, 158, 217, 0.22);
-      border-color: rgba(34, 158, 217, 0.55);
-      color: #37aee2;
-      transform: translateY(-1px);
-    }
-
-    .btn-primary {
-      background: var(--primary-gradient);
-      color: white;
-      border: none;
-      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
-    }
-
-    .btn-primary:hover {
-      background: var(--primary-hover);
-      box-shadow: 0 6px 16px rgba(99, 102, 241, 0.35);
-    }
-
-    .btn-danger {
-      background: var(--danger-gradient);
-      color: white;
-      border: none;
-      box-shadow: 0 4px 12px rgba(244, 63, 94, 0.2);
-    }
-
-    .btn-danger:hover {
-      opacity: 0.95;
-      box-shadow: 0 6px 16px rgba(244, 63, 94, 0.35);
-    }
-
-    button:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-      transform: none !important;
-      box-shadow: none !important;
-    }
-
-    main {
-      padding: 24px 32px;
-      max-width: 1400px;
-      margin: 0 auto;
-    }
-
-    .active-card {
-      background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(79, 70, 229, 0.04) 100%);
-      border: 1px solid rgba(99, 102, 241, 0.25);
-      border-radius: 16px;
-      padding: 24px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 24px;
-      box-shadow: 0 8px 32px rgba(99, 102, 241, 0.12);
-      transition: all 0.3s ease;
-      width: 100%;
-      box-sizing: border-box;
-    }
-    
-    .active-card-info {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      flex-wrap: wrap;
-    }
-    
-    .active-card-details {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    
-    .active-card-title {
-      font-size: 14px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      color: #a5b4fc;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    
-    .active-card-value {
-      font-size: 24px;
-      font-weight: 700;
-      color: var(--text-primary);
-    }
-    
-    .active-card-meta {
-      display: flex;
-      gap: 16px;
-      font-size: 13px;
-      color: var(--text-secondary);
-      flex-wrap: wrap;
-    }
-
-    .active-card-meta span strong {
-      color: var(--text-primary);
-    }
-
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-
-    .stat {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
-      padding: 20px;
-      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-      position: relative;
-      overflow: hidden;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .stat:hover {
-      background: var(--bg-surface-hover);
-      border-color: var(--border-color-hover);
-      transform: translateY(-2px);
-      box-shadow: 0 8px 24px rgba(99, 102, 241, 0.1);
-    }
-
-    .stat-info {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .stat strong {
-      font-size: 32px;
-      font-weight: 700;
-      display: block;
-      margin-bottom: 4px;
-      background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .stat span {
-      font-size: 13px;
-      color: var(--text-secondary);
-      font-weight: 500;
-    }
-
-    .stat-icon-wrapper {
-      width: 44px;
-      height: 44px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.04);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .stat-icon {
-      width: 22px;
-      height: 22px;
-      color: var(--primary);
-    }
-
-    .stat:nth-child(2) .stat-icon { color: var(--warning); }
-    .stat:nth-child(3) .stat-icon { color: var(--success); }
-
-    /* New style additions */
-    .header-badge-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      color: var(--text-secondary);
-      text-decoration: none;
-      font-size: 12px;
-      font-weight: 600;
-      transition: all 0.2s ease;
-      height: 24px;
-      box-sizing: border-box;
-    }
-    .header-badge-link:hover {
-      background: rgba(255, 255, 255, 0.1);
-      border-color: var(--border-color-hover);
-      color: var(--text-primary);
-      transform: translateY(-1px);
-    }
-    .flex-row-container {
-      display: flex;
-      gap: 20px;
-      flex-wrap: wrap;
-      margin-bottom: 24px;
-    }
-    .flex-row-container > * {
-      flex: 1;
-      min-width: 320px;
-      margin-bottom: 0 !important;
-    }
-    .toolbar {
-      position: relative;
-      z-index: 50;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 24px;
-      display: flex;
-      gap: 16px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-
-    .toolbar select {
-      width: 180px;
-      height: 42px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 0 12px;
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 14px;
-      outline: none;
-      transition: all 0.2s ease;
-      cursor: pointer;
-    }
-
-    .toolbar select:focus {
-      border-color: var(--primary);
-      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
-      background: #0f172a;
-    }
-
-    .toolbar > input {
-      flex: 1;
-      min-width: 250px;
-      height: 42px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 0 16px;
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 14px;
-      transition: all 0.2s ease;
-    }
-
-    .toolbar > input:focus {
-      outline: none;
-      border-color: var(--primary);
-      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
-      background: rgba(15, 23, 42, 0.8);
-    }
-
-    .country-filter {
-      position: relative;
-      width: 220px;
-      flex: 0 0 220px;
-    }
-
-    .country-filter-button {
-      width: 100%;
-      height: 42px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 0 12px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      color: var(--text-primary);
-      font: inherit;
-      font-size: 14px;
-      cursor: pointer;
-    }
-
-    .country-filter-button:hover,
-    .country-filter-button[aria-expanded="true"] {
-      border-color: var(--primary);
-      background: rgba(15, 23, 42, 0.8);
-    }
-
-    .country-filter-button:focus-visible {
-      outline: 2px solid var(--primary);
-      outline-offset: 2px;
-    }
-
-    .country-filter-chevron {
-      width: 16px;
-      height: 16px;
-      flex: 0 0 16px;
-      transition: transform 0.2s ease;
-    }
-
-    .country-filter-button[aria-expanded="true"] .country-filter-chevron {
-      transform: rotate(180deg);
-    }
-
-    .country-filter-panel {
-      position: absolute;
-      top: calc(100% + 8px);
-      left: 0;
-      z-index: 1000;
-      width: min(320px, calc(100vw - 40px));
-      max-height: 360px;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      background: rgba(15, 23, 42, 0.98);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-    }
-
-    .country-filter-panel[hidden] {
-      display: none;
-    }
-
-    .country-filter-options {
-      padding: 6px;
-      overflow-y: auto;
-    }
-
-    .country-option {
-      position: relative;
-      min-height: 40px;
-      display: grid;
-      grid-template-columns: 18px 24px minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 8px;
-      padding: 4px 8px;
-      border-radius: 6px;
-      color: var(--text-primary);
-      cursor: pointer;
-    }
-
-    .country-option:hover {
-      background: rgba(255, 255, 255, 0.06);
-    }
-
-    .country-option-input {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      margin: 0;
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .country-option-box {
-      width: 18px;
-      height: 18px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid rgba(148, 163, 184, 0.7);
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.03);
-      color: white;
-      font-size: 12px;
-      line-height: 1;
-    }
-
-    .country-option-input:checked + .country-option-box {
-      border-color: var(--primary);
-      background: var(--primary);
-    }
-
-    .country-option-input:checked + .country-option-box::after {
-      content: "✓";
-    }
-
-    .country-option-input:focus-visible + .country-option-box {
-      outline: 2px solid #a5b4fc;
-      outline-offset: 2px;
-    }
-
-    .country-option-flag {
-      font-size: 18px;
-      line-height: 1;
-      text-align: center;
-    }
-
-    .country-option-name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .country-option-count {
-      color: var(--text-secondary);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .country-filter-footer {
-      padding: 8px;
-      border-top: 1px solid var(--border-color);
-    }
-
-    .country-filter-clear {
-      width: 100%;
-      min-height: 36px;
-      border: 0;
-      border-radius: 6px;
-      background: transparent;
-      color: #a5b4fc;
-      font: inherit;
-      font-size: 13px;
-      cursor: pointer;
-    }
-
-    .country-filter-clear:hover,
-    .country-filter-clear:focus-visible {
-      background: rgba(99, 102, 241, 0.12);
-      outline: none;
-    }
-
-    .table-wrapper {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-color);
-      border-radius: 16px;
-      overflow: hidden;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
-    }
-
-    .table-container {
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    table {
-      width: 100%;
-      min-width: 1120px;
-      border-collapse: collapse;
-      text-align: left;
-      table-layout: fixed;
-    }
-
-    th, td {
-      padding: 14px 20px;
-      border-bottom: 1px solid var(--border-color);
-      font-size: 14px;
-    }
-
-    th {
-      background: rgba(17, 24, 39, 0.4);
-      font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: var(--text-secondary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    tr {
-      transition: background 0.2s ease;
-    }
-
-    tr:hover {
-      background: rgba(255, 255, 255, 0.015);
-    }
-
-    .active-row {
-      background: var(--active-row-bg) !important;
-      outline: 2px solid var(--success) !important;
-      outline-offset: -2px;
-      position: relative;
-      z-index: 5;
-    }
-
-    .active-row td {
-      border-bottom: 1px solid var(--active-row-border);
-      border-top: 1px solid var(--active-row-border);
-    }
-
-    .badge {
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      border: 1px solid transparent;
-    }
-
-    .badge-pulse {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: currentColor;
-      animation: pulse 1.5s infinite;
-      display: inline-block;
-    }
-
-    @keyframes pulse {
-      0% { transform: scale(0.9); opacity: 1; }
-      50% { transform: scale(1.6); opacity: 0.4; }
-      100% { transform: scale(0.9); opacity: 1; }
-    }
-
-    @keyframes spin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
-
-    .available {
-      background: rgba(16, 185, 129, 0.1);
-      color: #34d399;
-      border-color: rgba(16, 185, 129, 0.2);
-    }
-
-    .unavailable {
-      background: rgba(244, 63, 94, 0.1);
-      color: #fb7185;
-      border-color: rgba(244, 63, 94, 0.2);
-    }
-
-    .not_checked {
-      background: rgba(245, 158, 11, 0.1);
-      color: #fbbf24;
-      border-color: rgba(245, 158, 11, 0.2);
-    }
-
-    .testing {
-      background: rgba(59, 130, 246, 0.12);
-      color: #93c5fd;
-      border-color: rgba(59, 130, 246, 0.24);
-    }
-
-    .current-badge {
-      background: rgba(99, 102, 241, 0.15);
-      color: #818cf8;
-      border-color: rgba(99, 102, 241, 0.3);
-    }
-
-    .table-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      white-space: nowrap;
-    }
-
-    .connect-btn {
-      background: transparent;
-      color: #818cf8;
-      border: 1px solid rgba(99, 102, 241, 0.4);
-      border-radius: 6px;
-      padding: 0 12px;
-      height: 30px;
-      font-size: 12px;
-      font-weight: 600;
-      transition: all 0.2s ease;
-      cursor: pointer;
-    }
-
-    .connect-btn:hover:not(:disabled) {
-      background: var(--primary-gradient);
-      color: white;
-      border-color: transparent;
-      box-shadow: 0 4px 10px rgba(99, 102, 241, 0.3);
-    }
-
-    .connect-btn:disabled {
-      opacity: 0.3;
-      cursor: not-allowed;
-    }
-
-    .test-btn {
-      background: transparent;
-      color: #34d399;
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      border-radius: 6px;
-      padding: 0 12px;
-      height: 30px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.2s ease;
-    }
-
-    .test-btn:hover:not(:disabled) {
-      background: var(--success-gradient);
-      color: white;
-      border-color: transparent;
-      box-shadow: 0 4px 10px rgba(16, 185, 129, 0.3);
-    }
-
-    .test-btn:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-
-    .mono {
-      font-family: 'JetBrains Mono', Consolas, monospace;
-      font-size: 13px;
-      color: #e2e8f0;
-    }
-
-    .latency-val {
-      font-weight: 600;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 12px;
-    }
-
-    .latency-good {
-      background: rgba(16, 185, 129, 0.1);
-      color: #34d399;
-    }
-    
-    .latency-medium {
-      background: rgba(245, 158, 11, 0.1);
-      color: #fbbf24;
-    }
-    
-    .latency-poor {
-      background: rgba(244, 63, 94, 0.1);
-      color: #fb7185;
-    }
-
-    .latency-estimated {
-      background: rgba(148, 163, 184, 0.08);
-      color: var(--text-secondary);
-      border: 1px dashed rgba(148, 163, 184, 0.35);
-      font-weight: 500;
-    }
-
-    .latency-source {
-      margin-left: 4px;
-      font-size: 10px;
-      opacity: 0.8;
-    }
-
-    @media (max-width: 768px) {
-      header {
-        flex-direction: column;
-        align-items: flex-start;
-        padding: 16px 20px;
-        position: static;
-      }
-      .btn-group {
-        width: 100%;
-        margin-top: 12px;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      .btn-group > button,
-      .btn-group > .btn-telegram,
-      .btn-group > .btn-tg-group,
-      .btn-group > .dropdown {
-        flex: 1 1 calc(50% - 4px);
-        min-width: 0;
-      }
-      .btn-group .dropdown {
-        display: flex;
-      }
-      .btn-group .dropdown button {
-        width: 100%;
-        flex: 1;
-      }
-      #github_dropdown {
-        left: 0;
-        right: auto;
-        width: min(280px, calc(100vw - 40px));
-        min-width: 0;
-      }
-      main {
-        padding: 16px 20px;
-      }
-      .active-card {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 16px;
-      }
-      .active-card button {
-        width: 100%;
-      }
-      button, .btn-telegram, .btn-tg-group {
-        min-height: 44px;
-      }
-      .input-field,
-      .toolbar select,
-      .toolbar > input {
-        font-size: 16px;
-      }
-    }
-    
-    /* Admin dropdown styles */
-    .dropdown {
-      position: relative;
-      display: inline-block;
-    }
-    .dropdown-content {
-      display: none;
-      position: absolute;
-      right: 0;
-      margin-top: 6px;
-      min-width: 140px;
-      background: rgba(22, 30, 49, 0.99);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
-      z-index: 1000;
-      overflow: hidden;
-    }
-    .dropdown-content a,
-    .dropdown-content button {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-      padding: 10px 16px;
-      color: var(--text-primary);
-      text-decoration: none;
-      text-align: left;
-      font-size: 13px;
-      font-weight: 500;
-      font-family: inherit;
-      border: 0;
-      background: transparent;
-      box-sizing: border-box;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    .dropdown-content a:hover,
-    .dropdown-content button:hover:not(:disabled),
-    .dropdown-content a:focus-visible,
-    .dropdown-content button:focus-visible {
-      background: rgba(255,255,255,0.08);
-      outline: none;
-    }
-    .dropdown-content button:disabled {
-      opacity: 0.55;
-      cursor: wait;
-    }
-    .github-dropdown {
-      min-width: 250px;
-      padding: 6px;
-    }
-    .version-current {
-      padding: 9px 10px 10px;
-      margin-bottom: 4px;
-      border-bottom: 1px solid var(--border-color);
-    }
-    .version-current-label {
-      color: var(--text-primary);
-      font-size: 13px;
-      font-weight: 700;
-    }
-    .version-current-meta {
-      margin-top: 3px;
-      color: var(--text-secondary);
-      font-size: 11px;
-    }
-    .update-check-status {
-      min-height: 34px;
-      margin: 6px 6px 0;
-      padding: 8px 10px;
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      color: var(--text-secondary);
-      font-size: 12px;
-      line-height: 1.45;
-      overflow-wrap: anywhere;
-    }
-    .update-check-status.available {
-      border-color: rgba(245, 158, 11, 0.35);
-      color: #fbbf24;
-      background: rgba(245, 158, 11, 0.08);
-    }
-    .update-check-status.current {
-      border-color: rgba(16, 185, 129, 0.3);
-      color: #34d399;
-      background: rgba(16, 185, 129, 0.08);
-    }
-    .update-check-status.error {
-      border-color: rgba(244, 63, 94, 0.3);
-      color: #fb7185;
-      background: rgba(244, 63, 94, 0.08);
-    }
-    
-    /* Modal styles */
-    .modal {
-      display: none;
-      position: fixed;
-      z-index: 10000;
-      left: 0;
-      top: 0;
-      right: 0;
-      bottom: 0;
-      overflow-y: auto;
-      padding: 24px;
-      box-sizing: border-box;
-      background-color: rgba(9, 13, 22, 0.92);
-      align-items: flex-start;
-      justify-content: center;
-    }
-    .modal-content {
-      background: rgba(22, 30, 49, 0.99);
-      border: 1px solid var(--border-color);
-      border-radius: 20px;
-      width: 90%;
-      max-width: 480px;
-      padding: 32px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-      position: relative;
-      box-sizing: border-box;
-      margin: auto;
-      max-height: calc(100vh - 48px);
-      max-height: calc(100dvh - 48px);
-      overflow-y: auto;
-      animation: modalFadeIn 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-    @keyframes modalFadeIn {
-      from { transform: scale(0.95); opacity: 0; }
-      to { transform: scale(1); opacity: 1; }
-    }
-    
-    /* Inputs in settings */
-    .form-group {
-      margin-bottom: 20px;
-      text-align: left;
-    }
-    .form-label {
-      display: block;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-secondary);
-      margin-bottom: 8px;
-      margin-left: 4px;
-    }
-    .input-field {
-      width: 100%;
-      height: 40px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 0 12px;
-      box-sizing: border-box;
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 14px;
-      outline: none;
-      transition: all 0.2s ease;
-    }
-    .input-field:focus {
-      border-color: var(--primary);
-      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
-      background: rgba(15, 23, 42, 0.6);
-    }
-    select option {
-      background-color: #0f172a;
-      color: #f8fafc;
-    }
-    
-    /* Option Card Styles for Proxy/Routing Settings */
-    .option-group {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-      margin-top: 6px;
-    }
-    
-    @media (max-width: 480px) {
-      .option-group {
-        grid-template-columns: 1fr;
-      }
-    }
-    
-    .option-card {
-      width: 100%;
-      height: auto;
-      background: rgba(255, 255, 255, 0.02);
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      padding: 12px 14px;
-      cursor: pointer;
-      color: var(--text-primary);
-      font-family: inherit;
-      text-align: left;
-      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-      user-select: none;
-      position: relative;
-      text-align: left;
-    }
-    
-    .option-card:hover {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: rgba(99, 102, 241, 0.25);
-      transform: translateY(-1px);
-    }
-    
-    .option-card.active {
-      background: rgba(99, 102, 241, 0.08);
-      border-color: var(--primary);
-      box-shadow: 0 0 12px rgba(99, 102, 241, 0.15);
-    }
-    
-    .option-card-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 4px;
-    }
-    
-    .option-card-desc {
-      font-size: 11px;
-      color: var(--text-secondary);
-      line-height: 1.3;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-      }
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>筋斗云 JindouYun V2</title>
+<style>
+:root{
+  --bg:#0b0e17; --bg2:#101527; --card:#151b31; --card2:#1a2140;
+  --line:#26305a; --text:#eef1ff; --muted:#97a3c7; --gold:#f5b942; --gold2:#ff8a3d;
+  --green:#34d399; --amber:#fbbf24; --red:#fb7185; --cyan:#38bdf8; --violet:#a78bfa;
+  --radius:18px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:
+  radial-gradient(900px 500px at 85% -10%,rgba(245,185,66,.14),transparent 60%),
+  radial-gradient(800px 600px at -10% 110%,rgba(56,189,248,.10),transparent 60%),var(--bg);
+  color:var(--text);min-height:100vh}
+a{color:var(--gold)}
+.app{display:flex;min-height:100vh}
+.side{width:228px;flex:0 0 228px;padding:26px 18px;border-right:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(21,27,49,.85),rgba(11,14,23,.6));position:sticky;top:0;height:100vh}
+.logo{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.logo .cloud{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:24px;
+  background:linear-gradient(135deg,var(--gold),var(--gold2));box-shadow:0 8px 24px rgba(245,185,66,.35)}
+.logo h1{font-size:21px;letter-spacing:2px}
+.logo small{display:block;color:var(--muted);letter-spacing:3px;font-size:10px;margin-top:2px}
+.ver{display:inline-block;margin:10px 0 22px;padding:3px 10px;border-radius:99px;font-size:11px;
+  color:#1a1206;background:linear-gradient(90deg,var(--gold),var(--gold2));font-weight:700}
+.nav{display:flex;flex-direction:column;gap:6px}
+.nav button{display:flex;align-items:center;gap:11px;padding:12px 14px;border:0;border-radius:12px;
+  background:transparent;color:var(--muted);font-size:15px;cursor:pointer;text-align:left;transition:.18s}
+.nav button:hover{color:var(--text);background:rgba(255,255,255,.05)}
+.nav button.on{color:#fff;background:linear-gradient(90deg,rgba(245,185,66,.22),rgba(255,138,61,.10));
+  box-shadow:inset 0 0 0 1px rgba(245,185,66,.45)}
+.side .foot{position:absolute;bottom:22px;left:18px;right:18px;color:var(--muted);font-size:12px;line-height:1.7}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 10px var(--green)}
+.dot.bad{background:var(--red);box-shadow:0 0 10px var(--red)}
+.main{flex:1;padding:30px 34px 60px;max-width:1280px;margin:0 auto;width:100%;min-width:0}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;margin-bottom:22px}
+.top h2{font-size:28px;letter-spacing:1px}
+.top p{color:var(--muted);margin-top:6px;font-size:14px}
+.top .sp{flex:1}
+.btn{border:0;cursor:pointer;border-radius:12px;padding:11px 18px;font-size:14px;font-weight:600;transition:.18s;color:var(--text)}
+.btn.gold{background:linear-gradient(90deg,var(--gold),var(--gold2));color:#1a1206;box-shadow:0 8px 22px rgba(245,185,66,.3)}
+.btn.gold:hover{transform:translateY(-1px)}
+.btn.ghost{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.ghost:hover{background:rgba(255,255,255,.1)}
+.btn.danger{background:rgba(251,113,133,.14);color:var(--red);box-shadow:inset 0 0 0 1px rgba(251,113,133,.45)}
+.btn.sm{padding:8px 13px;font-size:13px;border-radius:10px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:22px}
+.stat{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);
+  border-radius:var(--radius);padding:18px 20px}
+.stat .k{color:var(--muted);font-size:13px}
+.stat .v{font-size:30px;font-weight:800;margin-top:6px}
+.stat .v small{font-size:14px;color:var(--muted);font-weight:500}
+.stat .d{font-size:12px;margin-top:5px;color:var(--muted);line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.exit{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);
+  border-radius:22px;padding:22px;position:relative;overflow:hidden;transition:.2s}
+.exit:hover{border-color:rgba(245,185,66,.55)}
+.exit::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;
+  background:linear-gradient(90deg,var(--gold),transparent 70%)}
+.exit .head{display:flex;align-items:center;gap:12px}
+.flag{font-size:15px;font-weight:800;letter-spacing:1px;padding:9px 11px;border-radius:12px;flex:0 0 auto;
+  background:linear-gradient(135deg,rgba(245,185,66,.28),rgba(255,138,61,.16));border:1px solid rgba(245,185,66,.5);color:#ffd98a}
+.exit .name{font-size:18px;font-weight:700}
+.exit .sub{color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.55}
+.badge{margin-left:auto;padding:4px 11px;border-radius:99px;font-size:12px;font-weight:700;flex:0 0 auto}
+.badge.ok{color:#06281c;background:var(--green)}
+.badge.warn{color:#2b1d02;background:var(--amber)}
+.badge.err{color:#3d0a14;background:var(--red)}
+.badge.off{color:var(--muted);background:rgba(255,255,255,.1)}
+.ip{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:23px;font-weight:700;margin:16px 0 4px;letter-spacing:.5px;word-break:break-all}
+.isp{color:var(--muted);font-size:13px;line-height:1.6;word-break:break-all}
+.fail{color:var(--red);font-size:13px;line-height:1.6;margin-top:6px;word-break:break-all}
+.pnote{color:var(--amber);font-size:12.5px;line-height:1.6;margin-top:4px;word-break:break-all}
+.meters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:18px 0}
+.meter{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);border-radius:14px;padding:12px}
+.meter .k{color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:6px}
+.meter .v{font-size:21px;font-weight:800;margin-top:4px}
+.bar{height:6px;border-radius:99px;background:rgba(255,255,255,.1);margin-top:9px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px}
+.risk{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.risk.low{color:var(--green);background:rgba(52,211,153,.14)}
+.risk.mid{color:var(--amber);background:rgba(251,191,36,.14)}
+.risk.high{color:var(--red);background:rgba(251,113,133,.14)}
+.risk.unknown{color:var(--muted);background:rgba(255,255,255,.08)}
+.actions{display:flex;gap:9px;margin-top:16px;flex-wrap:wrap}
+.proxy{margin-top:14px;display:flex;align-items:center;gap:10px;background:rgba(0,0,0,.28);
+  border:1px dashed var(--line);border-radius:12px;padding:10px 13px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:#cdd7ff;word-break:break-all}
+.proxy span{flex:1;min-width:0}
+.proxy button{flex:0 0 auto}
+.modeRow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.modeRow label{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:7px}
+.panel{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);
+  border-radius:22px;padding:22px;margin-top:22px}
+.panel h3{font-size:18px;margin-bottom:4px}
+.panel .hint{color:var(--muted);font-size:13px;margin-bottom:16px;line-height:1.7}
+.filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+select,input[type=search],input[type=text],input[type=password],input[type=number]{
+  background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text);
+  border-radius:11px;padding:10px 13px;font-size:14px;outline:none;max-width:100%}
+select option{background:#151b31;color:var(--text)}
+select:focus,input:focus{border-color:var(--gold)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{color:var(--muted);font-weight:600;text-align:left;padding:10px;border-bottom:1px solid var(--line);font-size:12.5px;white-space:nowrap}
+td{padding:12px 10px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:middle}
+tr:hover td{background:rgba(255,255,255,.025)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.pill{padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+.pill.home{color:var(--cyan);background:rgba(56,189,248,.14)}
+.pill.dc{color:var(--violet);background:rgba(167,139,250,.15)}
+.pill.unk{color:var(--muted);background:rgba(255,255,255,.08)}
+.pill.alive{color:var(--green);background:rgba(52,211,153,.14)}
+.pill.dead{color:var(--red);background:rgba(251,113,133,.14)}
+.pill.wait{color:var(--amber);background:rgba(251,191,36,.14)}
+.score{font-weight:800}
+.score.g{color:var(--green)} .score.a{color:var(--amber)} .score.r{color:var(--red)} .score.u{color:var(--muted)}
+.star{background:none;border:0;cursor:pointer;font-size:18px;color:var(--muted);padding:4px 6px;line-height:1}
+.star.on{color:var(--gold)}
+.star:disabled{opacity:.4;cursor:not-allowed}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:22px}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 0;
+  border-bottom:1px solid rgba(255,255,255,.06);font-size:14px}
+.kv>span:first-child{color:var(--muted);flex:0 0 auto}
+.kv>span:last-child{text-align:right;word-break:break-all}
+.form{display:flex;flex-direction:column;gap:12px}
+.form label{color:var(--muted);font-size:13px;display:flex;flex-direction:column;gap:6px}
+.form .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mask{position:fixed;inset:0;background:rgba(4,6,12,.72);display:none;place-items:center;z-index:50;padding:18px}
+.mask.show{display:grid}
+.modal{width:min(520px,100%);max-height:92vh;overflow-y:auto;background:linear-gradient(165deg,#1c2450,#121830);
+  border:1px solid var(--line);border-radius:22px;padding:26px;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.modal h3{font-size:20px;margin-bottom:6px}
+.modal p{color:var(--muted);font-size:14px;line-height:1.7;margin-bottom:18px}
+.countries{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+.countries button{padding:14px 6px;border-radius:14px;border:1px solid var(--line);cursor:pointer;
+  background:rgba(255,255,255,.04);color:var(--text);font-size:15px;transition:.15s}
+.countries button:hover{border-color:var(--gold)}
+.countries button.sel{background:linear-gradient(135deg,rgba(245,185,66,.3),rgba(255,138,61,.18));border-color:var(--gold);font-weight:700}
+.countries small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+.modal .row{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.pickItem{display:flex;align-items:center;gap:13px;padding:13px 15px;border-radius:14px;cursor:pointer;
+  border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.pickItem.sel{border-color:var(--gold);background:rgba(245,185,66,.13)}
+#toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
+  background:#1c2450;border:1px solid rgba(245,185,66,.6);color:#fff;padding:13px 22px;border-radius:14px;
+  font-size:14.5px;transition:.25s;z-index:80;box-shadow:0 18px 50px rgba(0,0,0,.5);max-width:min(92vw,640px);text-align:center;line-height:1.55}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+.page{display:none}.page.on{display:block;animation:fade .3s}
+@keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.note{margin-top:30px;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.9}
+.logs{background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:14px;padding:16px;
+  font-size:13px;line-height:1.95;color:#b9c6f2;overflow:auto;max-height:420px;white-space:pre-wrap;word-break:break-all}
+.empty{color:var(--muted);text-align:center;padding:38px 16px;line-height:1.8}
+.tabbar{display:none}
+@media(max-width:900px){
+  .side{display:none}
+  .main{padding:20px 16px 96px}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .grid,.two{grid-template-columns:1fr}
+  .meters{grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .meter .v{font-size:17px}
+  table{font-size:13px} .hide-m{display:none}
+  .countries{grid-template-columns:repeat(2,1fr)}
+  .form .row2{grid-template-columns:1fr}
+  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;
+    background:rgba(13,17,32,.96);border-top:1px solid var(--line);}
+  .tabbar button{flex:1;background:none;border:0;color:var(--muted);font-size:13px;padding:11px 2px 13px;cursor:pointer}
+  .tabbar button.on{color:var(--gold);font-weight:700}
+  #toast{bottom:84px}
+}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <h1>
-      <svg xmlns="http://www.w3.org/2000/svg" style="width:24px; height:24px; color:#818cf8;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
-      筋斗云 JindouYun 节点管理系统
-    </h1>
-    <div id="status" class="status" role="status" aria-live="polite"><span class="status-dot"></span>服务加载中...</div>
-  </div>
-  <div class="btn-group">
+<div class="app">
+  <aside class="side">
+    <div class="logo"><div class="cloud">☁️</div>
+      <div><h1>筋斗云</h1><small>JINDOUYUN</small></div>
+    </div>
+    <span class="ver" id="verBadge">V2 · 多出口版</span>
+    <nav class="nav" id="nav">
+      <button class="on" data-page="home">🏠 总览</button>
+      <button data-page="pool">🌐 节点池</button>
+      <button data-page="api">🤖 驱动 API</button>
+      <button data-page="set">⚙️ 设置</button>
+    </nav>
+    <div class="foot"><span class="dot" id="engineDot"></span> <span id="engineText">正在连接引擎…</span><br>
+      节点池自动刷新 · 掉线自动换节点<br><span id="sideMeta"></span></div>
+  </aside>
 
-    <div class="dropdown">
-      <button id="github_btn" class="btn-primary" type="button" aria-expanded="false" aria-controls="github_dropdown" style="background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border-color); color: var(--text-primary);">
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" style="vertical-align: middle; margin-right: 4px;"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-        <span id="github_version_label">V1.0.3 筋斗云版</span>
-        <svg xmlns="http://www.w3.org/2000/svg" style="width:12px; height:12px; margin-left: 2px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-      </button>
-      <div id="github_dropdown" class="dropdown-content github-dropdown">
-        <div class="version-current">
-          <div id="current_version_label" class="version-current-label">V1.0.3 筋斗云版</div>
-          <div id="deployment_mode_label" class="version-current-meta">Python 源码部署 · 更新通道：main</div>
-        </div>
-        <button id="check_update_btn" type="button" onclick="checkForUpdate(event)">
-          <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.5" /></svg>
-          检测更新
-        </button>
-        <a href="https://github.com/cncabc-sketch/jindouyun/tree/main" target="_blank" rel="noopener noreferrer">GitHub main 主分支</a>
-        <a id="latest_release_link" href="https://github.com/cncabc-sketch/jindouyun/releases/latest" target="_blank" rel="noopener noreferrer">下载最新正式版</a>
-        <div id="update_check_status" class="update-check-status" role="status" aria-live="polite">点击“检测更新”查询 GitHub 最新正式版。</div>
+  <main class="main">
+    <!-- 总览 -->
+    <section class="page on" id="page-home">
+      <div class="top">
+        <div><h2>出口总览</h2><p id="homeSub">每个出口各自钉一个节点，一号一 IP，互不干扰。</p></div>
+        <div class="sp"></div>
+        <label style="color:var(--muted);font-size:13.5px">出口数量
+          <select id="exitCountSel" style="padding:9px 11px"></select></label>
+        <button class="btn ghost" id="btnRefreshPool">↻ 刷新节点池</button>
+        <button class="btn ghost" id="btnCheckAll">⟳ 全部检测</button>
+        <button class="btn gold" id="btnCopyAll">⧉ 复制全部代理</button>
       </div>
-    </div>
-    <a href="https://www.youtube.com/@bajiedainikeji" target="_blank" rel="noopener noreferrer" class="btn-telegram">
-      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" style="vertical-align: middle; margin-right: 4px;"><path d="M8.051 1.999h.089c.822.003 4.987.033 6.11.335a2.01 2.01 0 0 1 1.415 1.42c.101.38.172.883.22 1.402l.01.104.022.26.008.104c.065.914.073 1.77.074 1.957v.075c-.001.194-.01 1.108-.082 2.06l-.008.105-.009.104c-.05.572-.124 1.14-.235 1.558a2.007 2.007 0 0 1-1.415 1.42c-1.16.312-5.569.334-6.18.335h-.142c-.309 0-1.587-.006-2.927-.052l-.17-.006-.087-.004-.171-.007-.171-.007c-1.11-.049-2.167-.128-2.654-.26a2.007 2.007 0 0 1-1.415-1.419c-.111-.417-.185-.986-.235-1.558L.09 9.82l-.008-.104A31.4 31.4 0 0 1 0 7.68v-.123c.002-.215.01-.958.064-1.778l.007-.103.003-.052.008-.104.022-.26.01-.104c.048-.519.119-1.023.22-1.402a2.007 2.007 0 0 1 1.415-1.42c.487-.13 1.544-.21 2.654-.26l.171-.007.172-.006.086-.003.171-.007A99.788 99.788 0 0 1 7.858 2h.193zM6.4 5.209v4.818l4.157-2.408L6.4 5.209z"/></svg>
-      YouTube 频道
-    </a>
-    <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener noreferrer" class="btn-tg-group">
-      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 24 24" style="vertical-align: middle; margin-right: 4px;"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
-      TG 交流群
-    </a>
-    <button id="refresh" class="btn-primary" style="background: var(--success-gradient);">
-      <svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.5" /></svg>
-      更新节点
-    </button>
-    <div class="dropdown">
-      <button id="admin_btn" class="btn-primary" type="button" aria-expanded="false" aria-controls="admin_dropdown" style="background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border-color); color: var(--text-primary);">
-        <svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-        管理员
-        <svg xmlns="http://www.w3.org/2000/svg" style="width:12px; height:12px; margin-left: 2px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-      </button>
-      <div id="admin_dropdown" class="dropdown-content">
-        <a href="javascript:void(0)" onclick="openCredentialsModal()">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-          网页安全
-        </a>
-        <a href="javascript:void(0)" onclick="openNetworkModal()">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-          代理设置
-        </a>
-        <a href="javascript:void(0)" onclick="openGatewayModal()">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>
-          网关设置
-        </a>
-        <a href="javascript:void(0)" onclick="openLogsModal()">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-          日志
-        </a>
-        <a href="javascript:void(0)" onclick="logoutAdmin()" style="color: var(--danger); border-top: 1px solid rgba(255,255,255,0.05);">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
-          退出
-        </a>
+
+      <div class="stats">
+        <div class="stat"><div class="k">在线出口</div><div class="v" id="statOnline">–</div><div class="d" id="statOnlineD">加载中…</div></div>
+        <div class="stat"><div class="k">平均纯净度</div><div class="v" id="statPurity">–</div><div class="d" id="statPurityD">加载中…</div></div>
+        <div class="stat"><div class="k">节点池存活</div><div class="v" id="statPool">–</div><div class="d" id="statPoolD">加载中…</div></div>
+        <div class="stat"><div class="k">探测状态</div><div class="v" id="statProbe">–</div><div class="d" id="statProbeD">加载中…</div></div>
       </div>
-    </div>
-  </div>
-</header>
-<main>
-  
-    <!-- 当前连接活动节点卡片 -->
-    <section class="active-node-section" id="active_node_card" style="margin-bottom: 24px;">
-      <!-- Rendered dynamically by render() -->
+
+      <div class="grid" id="exitGrid"><div class="empty">正在加载出口…</div></div>
+
+      <div class="panel">
+        <h3>为什么纯净度和共享要分开看？</h3>
+        <p class="hint" style="margin:8px 0 0">
+          纯净度看的是 IP 本身干不干净（欺诈分），共享风险看的是这个出口同时有多少人在用。
+          公开志愿池里纯净度 98 的出口也可能很多人共用——注册养号怕的是共享，看视频怕的是不干净。
+          筋斗云把两个指标分开标，你按用途选口，不再被一个分数忽悠。
+          共享风险为按纯净度与代理标记推算的<b>估算</b>值，不是实测人数，仅供参考。</p>
+      </div>
     </section>
 
-
-
-  <section class="toolbar">
-    <select id="status_filter">
-      <option value="all">全部节点</option>
-      <option value="available">可用节点</option>
-      <option value="not_checked">待检测节点</option>
-      <option value="testing">检测中</option>
-      <option value="unavailable">失效节点</option>
-    </select>
-    <div class="country-filter" id="country_filter">
-      <button
-        id="country_filter_button"
-        class="country-filter-button"
-        type="button"
-        aria-expanded="false"
-        aria-controls="country_filter_panel"
-      >
-        <span id="country_filter_label">所有国家</span>
-        <svg class="country-filter-chevron" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
-      <div id="country_filter_panel" class="country-filter-panel" role="group" aria-label="国家筛选" hidden>
-        <div id="country_filter_options" class="country-filter-options"></div>
-        <div class="country-filter-footer">
-          <button class="country-filter-clear" type="button" onclick="clearDiscoveryCountries(event)">恢复全部国家</button>
-        </div>
+    <!-- 节点池 -->
+    <section class="page" id="page-pool">
+      <div class="top">
+        <div><h2>节点池</h2><p>看中哪个 IP，点行尾「切到出口」选口直接切换，开几个出口菜单就列几个。</p></div>
+        <div class="sp"></div>
+        <button class="btn ghost" id="btnPoolRefresh">↻ 刷新节点池</button>
+        <button class="btn gold" id="btnFireEye">🔥 火眼金睛 · 批量验纯净度</button>
       </div>
-    </div>
-    <select id="ip_type_filter">
-      <option value="">所有IP类型</option>
-      <option value="residential">住宅IP</option>
-      <option value="hosting">机房IP</option>
-    </select>
-    <button id="btn_batch_test" class="toolbar-btn" type="button" onclick="batchTestCurrentPage()" style="height: 42px;">批量检测本页</button>
-    <span id="batch_test_status" style="font-size: 13px; color: var(--text-secondary); align-self: center;"></span>
-    <button id="btn_batch_purity" class="toolbar-btn" type="button" onclick="batchPurityCurrentPage()" style="height: 42px; gap: 6px;">
-      <svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5l8-3z" />
-        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4" />
-      </svg>
-      检测纯净度
-    </button>
-    <span id="purity_status" style="font-size: 13px; color: var(--text-secondary); align-self: center;"></span>
-    <button id="btn_favorites" class="toolbar-btn" type="button" onclick="toggleFavoritesView()" style="margin-left: auto; height: 42px; gap: 6px;">
-      <svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.907c.961 0 1.371 1.24.588 1.81l-3.97 2.883a1 1 0 00-.364 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.971-2.883a1 1 0 00-1.175 0l-3.97 2.883c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.364-1.118l-3.97-2.883c-.783-.57-.372-1.81.588-1.81h4.906a1 1 0 00.951-.69l1.519-4.674z" />
-      </svg>
-      收藏菜单
-    </button>
-  </section>
-  <div id="favorites_panel" style="display: none; background: rgba(22, 30, 49, 0.97); border: 1px solid var(--border-color); border-radius: 16px; padding: 20px; margin-bottom: 20px; animation: modalFadeIn 0.25s ease-out;">
-    <div style="display: flex; flex-direction: column; gap: 16px;">
-      <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
-        <div style="display: flex; flex-direction: column; gap: 4px;">
-          <span style="font-size: 15px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
-            ⭐ 收藏专属管理面板
-          </span>
-          <span style="font-size: 13px; color: var(--text-secondary);">
-            在这里管理您的收藏节点过滤，以及设置出站连接漂移策略。
-          </span>
-        </div>
-        <div style="display: flex; gap: 12px; align-items: center;">
-          <button id="btn_toggle_fav_routing" type="button" class="toolbar-btn" style="height: 36px; padding: 0 14px; font-size: 13px; border-radius: 6px;" onclick="toggleFavRouting()">
-            启用仅用收藏出站
-          </button>
-        </div>
-      </div>
-      
-      <div style="border-top: 1px solid rgba(255,255,255,0.06); padding-top: 16px;">
-        <div style="padding: 10px 14px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; font-size: 12px; color: var(--warning); line-height: 1.5;">
-          <strong>仅用收藏是强锁定模式。</strong>开启后只会连接收藏节点；如果收藏节点全部不可用，系统不会切换到非收藏节点。
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="table-wrapper">
-    <div class="table-container">
-      <table>
-        <thead>
-          <tr>
-            <th style="width: 90px;">状态</th>
-            <th style="width: 220px;">IP 地址 : 端口</th>
-            <th style="width: 125px;">延迟</th>
-            <th>物理位置</th>
-            <th>运营主体 / ISP</th>
-            <th style="width: 110px;">纯净度</th>
-            <th style="width: 90px;" title="节点连续在线时长（VPNGate 上报），越久越稳">存活</th>
-            <th style="width: 110px;">IP 类型</th>
-            <th style="width: 230px;">操作</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    
-    <!-- 分页控制栏 -->
-    <div id="pagination_container" class="pagination-container" style="padding: 16px; display: none; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-color); flex-wrap: wrap; gap: 12px;">
-      <div style="font-size: 13px; color: var(--text-secondary);">
-        显示第 <span id="page_start" style="color: var(--text-primary); font-weight:600;">0</span> - <span id="page_end" style="color: var(--text-primary); font-weight:600;">0</span> 条，共 <span id="filtered_count" style="color: var(--text-primary); font-weight:600;">0</span> 条备选节点
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center;">
-        <button id="btn_first_page" class="connect-btn" style="height: 32px; padding: 0 10px;">首页</button>
-        <button id="btn_prev_page" class="connect-btn" style="height: 32px; padding: 0 10px;">上一页</button>
-        <span style="font-size: 13px; color: var(--text-secondary); margin: 0 8px;">
-          页码 <strong id="current_page_val" style="color: var(--primary);">1</strong> / <strong id="total_pages_val">1</strong>
-        </span>
-        <button id="btn_next_page" class="connect-btn" style="height: 32px; padding: 0 10px;">下一页</button>
-        <button id="btn_last_page" class="connect-btn" style="height: 32px; padding: 0 10px;">尾页</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Credentials Modal (网页安全设置) -->
-  <div id="credentials_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="credentials_modal_title" aria-hidden="true">
-    <div class="modal-content" tabindex="-1">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
-        <h3 id="credentials_modal_title" style="margin: 0; font-size: 18px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:20px; height:20px; color: var(--primary);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-          网页安全
-        </h3>
-        <button type="button" aria-label="关闭网页安全设置" onclick="closeCredentialsModal()" style="background: transparent; border: none; padding: 4px; cursor: pointer; color: var(--text-secondary); width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:18px; height:18px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
-      </div>
-      
-      <div id="credentials_error" role="alert" style="color: var(--danger); font-size: 13px; margin-bottom: 16px; padding: 8px 12px; background: rgba(244,63,94,0.1); border: 1px solid rgba(244,63,94,0.2); border-radius: 6px; display: none;"></div>
-      <div id="credentials_success" role="status" aria-live="polite" style="color: var(--success); font-size: 13px; margin-bottom: 16px; padding: 8px 12px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.2); border-radius: 6px; display: none;"></div>
-
-      <form id="credentials_form" onsubmit="saveCredentials(event)">
-        <div class="form-group" style="margin-bottom: 12px;">
-          <label class="form-label" for="cred_username">管理账号</label>
-          <input type="text" id="cred_username" class="input-field" required placeholder="请输入管理账号">
-        </div>
-        
-        <div class="form-group" style="margin-bottom: 12px;">
-          <label class="form-label" for="cred_password">安全密码</label>
-          <input type="password" id="cred_password" class="input-field" placeholder="留空则保留当前密码">
-        </div>
-
-        <div class="form-group" style="margin-bottom: 12px;">
-          <label class="form-label" for="cred_port">网页管理端口</label>
-          <input type="number" id="cred_port" class="input-field" required min="1" max="65535" placeholder="8787">
-        </div>
-        
-        <div class="form-group" style="margin-bottom: 20px;">
-          <label class="form-label" for="cred_suffix">登录安全后缀 (仅字母和数字)</label>
-          <input type="text" id="cred_suffix" class="input-field" required pattern="[A-Za-z0-9]+" placeholder="EJsW2EeBo9lY">
-        </div>
-        
-        <div style="display: flex; gap: 12px; justify-content: flex-end;">
-          <button type="button" onclick="closeCredentialsModal()" style="height: 40px; padding: 0 16px; font-weight: 600; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); cursor: pointer;">取消</button>
-          <button type="submit" id="credentials_submit_btn" class="btn-primary" style="height: 40px; padding: 0 20px; font-weight: 600; border-radius: 8px;">保存修改</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Network Modal (代理及网络设置，包括出站路由) -->
-  <div id="network_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="network_modal_title" aria-hidden="true">
-    <div class="modal-content" tabindex="-1" style="max-width: 480px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
-        <h3 id="network_modal_title" style="margin: 0; font-size: 18px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:20px; height:20px; color: var(--primary);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-          代理设置
-        </h3>
-        <button type="button" aria-label="关闭代理设置" onclick="closeNetworkModal()" style="background: transparent; border: none; padding: 4px; cursor: pointer; color: var(--text-secondary); width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:18px; height:18px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
-      </div>
-      
-      <div id="network_error" role="alert" style="color: var(--danger); font-size: 13px; margin-bottom: 16px; padding: 8px 12px; background: rgba(244,63,94,0.1); border: 1px solid rgba(244,63,94,0.2); border-radius: 6px; display: none;"></div>
-      <div id="network_success" role="status" aria-live="polite" style="color: var(--success); font-size: 13px; margin-bottom: 16px; padding: 8px 12px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.2); border-radius: 6px; display: none;"></div>
-
-      <form id="network_form" onsubmit="saveNetwork(event)">
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label" for="net_proxy_port">HTTP/SOCKS5 代理出站端口</label>
-          <input type="number" id="net_proxy_port" class="input-field" required min="1024" max="65535" placeholder="7928">
-        </div>
-
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label" for="net_probe_concurrency">节点探测并发数</label>
-          <input type="number" id="net_probe_concurrency" class="input-field" required min="1" max="10" placeholder="3">
-          <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">后台扫描节点池时同时进行的探测连接上限，超出的排队等待。内存小的机器（如 1G）建议保持 3 或更低，避免探测把机器压卡；正式连接与节点切换不受此限制。修改后即时生效，无需重启。</div>
-        </div>
-
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label">代理账号认证</label>
-          <div style="display: flex; gap: 12px;">
-            <input id="net_proxy_user" class="input-field" style="flex: 1; min-width: 0;" placeholder="代理账号（3-32位）" autocomplete="off" />
-            <input id="net_proxy_pass" type="password" class="input-field" style="flex: 1; min-width: 0;" placeholder="代理密码（留空保持不变）" autocomplete="new-password" />
-          </div>
-          <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">留空保持不变；账号、密码或协议类型改动后服务会重启，重启后需重新登录面板。</div>
-        </div>
-
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label">代理协议类型</label>
-          <input type="hidden" id="net_proxy_mode" value="both">
-          <div class="option-group" id="proxy_mode_group">
-            <button type="button" class="option-card active" data-value="both" aria-pressed="true" onclick="setProxyMode('both')">
-              <div class="option-card-title">HTTP + SOCKS5</div>
-              <div class="option-card-desc">两种都支持</div>
-            </button>
-            <button type="button" class="option-card" data-value="http" aria-pressed="false" onclick="setProxyMode('http')">
-              <div class="option-card-title">仅 HTTP</div>
-              <div class="option-card-desc">拒绝 SOCKS5</div>
-            </button>
-            <button type="button" class="option-card" data-value="socks5" aria-pressed="false" onclick="setProxyMode('socks5')">
-              <div class="option-card-title">仅 SOCKS5</div>
-              <div class="option-card-desc">拒绝 HTTP</div>
-            </button>
-          </div>
-        </div>
-
-        <div style="border-top: 1px dashed rgba(255,255,255,0.08); padding-top: 16px; margin-bottom: 16px;">
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label">IP 出站路由模式</label>
-            <input type="hidden" id="net_routing_mode" value="auto">
-            <div class="option-group" id="routing_mode_group">
-              <button type="button" class="option-card active" data-value="auto" aria-pressed="true" onclick="setRoutingMode('auto')">
-                <div class="option-card-title">自动配置</div>
-                <div class="option-card-desc">智能切换，最稳定</div>
-              </button>
-              <button type="button" class="option-card" data-value="fixed_ip" aria-pressed="false" onclick="setRoutingMode('fixed_ip')">
-                <div class="option-card-title">固定 IP</div>
-                <div class="option-card-desc">锁定IP，不自动切换</div>
-              </button>
-              <button type="button" class="option-card" data-value="fixed_region" aria-pressed="false" onclick="setRoutingMode('fixed_region')">
-                <div class="option-card-title">固定地区</div>
-                <div class="option-card-desc">锁定特定国家地区</div>
-              </button>
-            </div>
-          </div>
-          
-          <div id="net_force_country_group" class="form-group" style="margin-bottom: 16px; display: none;">
-            <label class="form-label" for="net_force_country">锁定国家地区</label>
-            <select id="net_force_country" class="input-field" style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); color: var(--text-primary); outline: none; cursor: pointer; width: 100%; height: 40px; border-radius: 8px; padding: 0 12px;">
-              <option value="">正在加载节点国家...</option>
-            </select>
-          </div>
-          
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label class="form-label">IP 出站类型过滤</label>
-            <input type="hidden" id="net_routing_ip_type" value="all">
-            <div class="option-group" id="routing_ip_type_group">
-              <button type="button" class="option-card active" data-value="all" aria-pressed="true" onclick="setRoutingIpType('all')">
-                <div class="option-card-title">所有IP</div>
-                <div class="option-card-desc">机房 + 住宅</div>
-              </button>
-              <button type="button" class="option-card" data-value="residential" aria-pressed="false" onclick="setRoutingIpType('residential')">
-                <div class="option-card-title">住宅IP</div>
-                <div class="option-card-desc">静态家宽</div>
-              </button>
-              <button type="button" class="option-card" data-value="hosting" aria-pressed="false" onclick="setRoutingIpType('hosting')">
-                <div class="option-card-title">机房IP</div>
-                <div class="option-card-desc">普通机房</div>
-              </button>
-            </div>
-          </div>
-          
-          <div id="net_routing_warning" style="font-size: 12px; color: var(--text-secondary); line-height: 1.4; padding: 8px 12px; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 6px; margin-top: 8px;">
-            ℹ️ <strong>自动配置</strong>：全自动测试并选择最佳IP。在使用过程中，如果当前连接节点没有失效，将不再更换IP；如果当前节点失效，系统将立刻秒级自动漂移到其他最快的可用节点。
-          </div>
-        </div>
-        
-        <div style="display: flex; gap: 12px; justify-content: flex-end;">
-          <button type="button" onclick="closeNetworkModal()" style="height: 40px; padding: 0 16px; font-weight: 600; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); cursor: pointer;">取消</button>
-          <button type="submit" id="network_submit_btn" class="btn-primary" style="height: 40px; padding: 0 20px; font-weight: 600; border-radius: 8px;">保存修改</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Gateway Modal (网关自检与代理测试) -->
-  <div id="gateway_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="gateway_modal_title" aria-hidden="true">
-    <div class="modal-content" tabindex="-1" style="max-width: 600px; width: 90%;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-        <h3 id="gateway_modal_title" style="margin: 0; font-size: 18px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:20px; height:20px; color: var(--primary);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>
-          网关设置与自检
-        </h3>
-        <button type="button" aria-label="关闭网关设置" onclick="closeGatewayModal()" style="background: transparent; border: none; padding: 4px; cursor: pointer; color: var(--text-secondary); width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:18px; height:18px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
-      </div>
-
-      <!-- 服务列表 -->
-      <div id="gateway_services_list" style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px;">
-        <div style="text-align: center; color: var(--text-secondary); padding: 20px 0;">
-          <svg style="animation: spin 1s linear infinite; width: 20px; height: 20px; display: inline-block; margin-bottom: 8px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.2" fill="none"></circle><path d="M4 12a8 8 0 018-8" stroke="currentColor" fill="none"></path></svg>
-          <div>正在加载系统网关状态...</div>
-        </div>
-      </div>
-
-      <!-- 分割线 -->
-      <div style="border-top: 1px dashed rgba(255, 255, 255, 0.08); margin: 20px 0;"></div>
-
-      <!-- 本地代理出口检测 -->
-      <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px;">
-        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
-          <div class="stat-icon-wrapper" style="background: rgba(99, 102, 241, 0.1); border-color: rgba(99, 102, 241, 0.2); width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0;">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stat-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="color: var(--primary); width: 18px; height: 18px;"><path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071a10.5 10.5 0 0114.14 0M1.414 8.05a16 16 0 0121.172 0" /></svg>
-          </div>
-          <div>
-            <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary);">本地代理出口检测</h4>
-            <p style="margin: 2px 0 0 0; font-size: 12px; color: var(--text-secondary);">检测 HTTP/SOCKS5 代理出站连通性与 IP</p>
-          </div>
-        </div>
-        
-        <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(0, 0, 0, 0.2); border-radius: 8px; padding: 12px; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
-          <div style="font-size: 13px; color: var(--text-secondary);">
-            测试状态: <span id="proxy_status_badge" class="badge not_checked" style="margin-left: 4px;">未检测</span>
-          </div>
-          <div style="font-size: 13px; color: var(--text-secondary); text-align: right;">
-            出口 IP: <span id="proxy_ip_val" class="mono" style="font-weight: 600; color: var(--text-primary);">-</span> 
-            <span id="proxy_latency_val" style="margin-left: 6px;"></span>
-          </div>
-        </div>
-
-        <div style="display: flex; gap: 12px; justify-content: flex-end;">
-          <button id="btn_test_proxy" class="btn-primary" style="height: 36px; padding: 0 16px; font-size: 13px;">
-            <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-            开始检测
-          </button>
-        </div>
-      </div>
-      
-      <!-- 代理账号（HTTP/SOCKS5 认证） -->
-      <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-top: 12px;">
-        <div style="margin-bottom: 10px;">
-          <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary);">代理账号认证</h4>
-          <p style="margin: 2px 0 0 0; font-size: 12px; color: var(--text-secondary);">代理已对外监听 7928 端口，客户端连接时必须填账号密码（HTTP 代理认证 / SOCKS5 用户名密码），否则任何人都能用你的代理。修改后服务约 2 秒后重启，重启后需重新登录面板。</p>
-        </div>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="proxy_auth_user" style="font-size: 12px; color: var(--text-secondary);">账号</label>
-            <input id="proxy_auth_user" class="input-field" style="width: 150px; height: 36px;" autocomplete="off" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="proxy_auth_pass" style="font-size: 12px; color: var(--text-secondary);">密码（修改时必填）</label>
-            <input id="proxy_auth_pass" type="password" class="input-field" style="width: 200px; height: 36px;" placeholder="输入新密码（8-64位）" autocomplete="new-password" />
-          </div>
-          <button id="btn_save_proxy_auth" class="btn-primary" style="height: 36px; padding: 0 16px; font-size: 13px;" onclick="saveProxyAuth()">保存并重启</button>
-          <span id="proxy_auth_status" style="font-size: 12px; color: var(--text-secondary);"></span>
-        </div>
-        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">代理地址：<span id="proxy_auth_addr" class="mono" style="color: var(--text-primary);"></span>（用上面账号密码连接）</div>
-      </div>
-
-      <!-- IP 纯净度数据源（Scamalytics） -->
-      <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-top: 12px;">
-        <div style="margin-bottom: 10px;">
-          <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary);">IP 纯净度数据源（Scamalytics）</h4>
-          <p style="margin: 2px 0 0 0; font-size: 12px; color: var(--text-secondary);">填上 Scamalytics 的 API 后，纯净度按欺诈分计算（纯净度 = 100 − 欺诈分），比兜底数据源更能分辨节点好坏。在 <a href="https://scamalytics.com/" target="_blank" rel="noopener" style="color: var(--primary);">scamalytics.com</a> 免费注册（每月 5,000 次），欢迎邮件里有 user / key 和接口主机示例。保存后立即生效，无需重启；不填则继续用兜底数据源。</p>
-        </div>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="scam_user" style="font-size: 12px; color: var(--text-secondary);">API 用户名</label>
-            <input id="scam_user" class="input-field" style="width: 150px; height: 36px;" autocomplete="off" placeholder="欢迎邮件里的 user" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="scam_key" style="font-size: 12px; color: var(--text-secondary);">API Key</label>
-            <input id="scam_key" type="password" class="input-field" style="width: 200px; height: 36px;" placeholder="粘贴欢迎邮件里的 key" autocomplete="new-password" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="scam_host" style="font-size: 12px; color: var(--text-secondary);">API 主机</label>
-            <input id="scam_host" class="input-field" style="width: 190px; height: 36px;" autocomplete="off" placeholder="api13.scamalytics.com" />
-          </div>
-          <button id="btn_save_scam" class="btn-primary" style="height: 36px; padding: 0 16px; font-size: 13px;" onclick="saveScamalyticsConfig()">保存</button>
-          <button id="btn_clear_scam" type="button" style="height: 36px; padding: 0 12px; font-size: 13px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); cursor: pointer;" onclick="clearScamalyticsConfig()">清除</button>
-        </div>
-        <div id="scam_status" style="font-size: 12px; color: var(--text-secondary); margin-top: 10px;">正在读取配置...</div>
-      </div>
-
-      <div style="display: flex; justify-content: flex-end; margin-top: 20px;">
-        <button type="button" onclick="closeGatewayModal()" style="height: 38px; padding: 0 20px; font-weight: 600; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); cursor: pointer;">关闭</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Logs Modal (日志监控与分类筛选) -->
-  <div id="logs_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="logs_modal_title" aria-hidden="true">
-    <div class="modal-content" tabindex="-1" style="max-width: 800px; width: 95%;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-        <h3 id="logs_modal_title" style="margin: 0; font-size: 18px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:20px; height:20px; color: var(--primary);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-          今日运行日志
-        </h3>
-        
-        <div style="display: flex; align-items: center; gap: 10px; margin-left: auto;">
-          <label class="form-label" for="log_filter_select" style="margin: 0; font-size: 13px; color: var(--text-secondary);">日志筛选:</label>
-          <select id="log_filter_select" class="input-field" style="width: 140px; height: 32px; font-size: 12px; border-radius: 6px; padding: 0 8px; background: rgba(255, 255, 255, 0.03);" onchange="filterAndRenderLogs()">
-            <option value="all">全部日志</option>
-            <option value="proxy">代理相关 (Proxy)</option>
-            <option value="vpn">VPN 连接 (VPN)</option>
-            <option value="system">系统运行 (Main/Route)</option>
+      <div class="panel" style="margin-top:0">
+        <div class="filters">
+          <select id="fCountry"><option value="">全部国家</option></select>
+          <select id="fType">
+            <option value="">全部类型</option><option value="residential">住宅</option>
+            <option value="datacenter">机房</option><option value="unknown">类型未知</option>
           </select>
+          <select id="fStatus">
+            <option value="">全部状态</option><option value="alive">可用</option>
+            <option value="wait">待检测</option><option value="dead">失效</option>
+            <option value="fav">我的收藏</option>
+          </select>
+          <select id="fSort">
+            <option value="score">按纯净度排序</option><option value="lat">按延迟排序</option>
+            <option value="live">按存活时长</option>
+          </select>
+          <input type="search" id="fQ" placeholder="搜索 IP / 运营商 / 节点 ID…">
         </div>
-        
-        <button type="button" aria-label="关闭日志" onclick="closeLogsModal()" style="background: transparent; border: none; padding: 4px; cursor: pointer; color: var(--text-secondary); width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%;" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:18px; height:18px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
+        <div style="overflow-x:auto"><table>
+          <thead><tr><th>节点</th><th>类型</th><th>纯净度</th><th>共享风险（估算）</th><th>延迟</th>
+            <th class="hide-m">存活</th><th class="hide-m">运营商</th><th>状态</th><th></th></tr></thead>
+          <tbody id="nodeBody"><tr><td colspan="9" class="empty">正在加载节点池…</td></tr></tbody>
+        </table></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:16px;flex-wrap:wrap">
+          <button class="btn ghost sm" id="pgFirst">⏮ 首页</button>
+          <button class="btn ghost sm" id="pgPrev">‹ 上一页</button>
+          <span style="color:var(--muted);font-size:13px" id="pgInfo">第 – 页</span>
+          <button class="btn ghost sm" id="pgNext">下一页 ›</button>
+          <button class="btn ghost sm" id="pgLast">尾页 ⏭</button>
+          <span style="flex:1"></span>
+          <button class="btn ghost sm" id="btnTestPage">⚡ 批量检测本页</button>
+          <button class="btn ghost sm" id="btnClearPurity">清除纯净度缓存</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 驱动 API -->
+    <section class="page" id="page-api">
+      <div class="top"><div><h2>驱动 API</h2><p>让脚本和 AI 助手直接驱动筋斗云：查出口、切节点、列节点池。</p></div></div>
+      <div class="two" style="margin-top:0">
+        <div class="panel" style="margin-top:0">
+          <h3>🔌 出口直连用法</h3><p class="hint">不用套 3x-ui，每个出口就是现成的代理口（HTTP + SOCKS5 同口）。</p>
+          <div class="kv"><span>指纹浏览器</span><span>每环境填一个出口，一号一 IP</span></div>
+          <div class="kv"><span>电脑软件 / 插件</span><span>填 socks5 或 http 代理地址</span></div>
+          <div class="kv"><span>Clash</span><span>把出口当 socks5 节点加入</span></div>
+          <div class="kv"><span>手机抗封</span><span>配盘丝洞出 HY2/Reality，落地借筋斗云住宅 IP</span></div>
+          <div class="kv"><span>当前出口</span><span id="apiExitList">加载中…</span></div>
+        </div>
+        <div class="panel" style="margin-top:0">
+          <h3>🤖 接口清单</h3><p class="hint">面板接口走登录会话（同源 cookie）；驱动接口走令牌，仅本机 / 白名单可访问。</p>
+          <div class="kv"><span class="mono">GET ./api/exits</span><span>查全部出口状态</span></div>
+          <div class="kv"><span class="mono">POST ./api/exits/switch</span><span>{exit, node_id} 指定出口切节点</span></div>
+          <div class="kv"><span class="mono">POST ./api/exits/set_policy</span><span>{exit, country, ip_type} 选线策略</span></div>
+          <div class="kv"><span class="mono">POST ./api/exits/set_mode</span><span>{exit, mode: auto|fixed} 选线模式</span></div>
+          <div class="kv"><span class="mono">POST ./api/exits/check</span><span>{exit} 检测出口真实 IP</span></div>
+          <div class="kv"><span class="mono">GET ./api/nodes</span><span>列节点池与面板状态</span></div>
+          <div class="kv"><span class="mono">GET /api/v1/exits · /api/v1/nodes</span><span>驱动接口（Bearer 令牌）</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>🔑 API 令牌</h3>
+        <p class="hint" style="margin-bottom:0">驱动 API 的令牌保存在服务器的 <span class="mono">engine/api_token</span> 文件里，
+          面板不显示明文，也不在这里提供复制——请登录服务器查看该文件后，在请求头带
+          <span class="mono">Authorization: Bearer &lt;令牌&gt;</span> 调用。令牌等同于控制权，不要外泄；
+          怀疑泄漏时删掉该文件重启引擎即可换新令牌。</p>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page" id="page-set">
+      <div class="top"><div><h2>设置</h2><p>小机器友好：探测并发可调，正式连接永远优先。</p></div></div>
+      <div class="two" style="margin-top:0">
+        <div class="panel" style="margin-top:0">
+          <h3>🧭 选线与探测</h3><p class="hint">全局默认选线（单连接口）；多出口各自的策略在总览出口卡上调。</p>
+          <form class="form" id="settingsForm">
+            <div class="row2">
+              <label>默认路由模式
+                <select id="sRoutingMode">
+                  <option value="auto">自动选线</option>
+                  <option value="fixed_region">固定地区</option>
+                  <option value="fixed_ip">固定 IP</option>
+                  <option value="favorites">仅用收藏</option>
+                </select></label>
+              <label>强制国家（固定地区时必填）
+                <select id="sForceCountry"><option value="">不限</option></select></label>
+            </div>
+            <div class="row2">
+              <label>IP 类型偏好
+                <select id="sRoutingIpType">
+                  <option value="all">不限</option>
+                  <option value="residential">住宅优先</option>
+                  <option value="hosting">机房</option>
+                </select></label>
+              <label>探测并发预算（1–10）
+                <input type="number" id="sProbeConc" min="1" max="10" step="1"></label>
+            </div>
+            <div class="row2">
+              <label>代理出站端口
+                <input type="number" id="sProxyPort" min="1024" max="65535" step="1"></label>
+              <label>代理协议
+                <select id="sProxyMode">
+                  <option value="both">HTTP + SOCKS5 同口</option>
+                  <option value="socks5">仅 SOCKS5</option>
+                  <option value="http">仅 HTTP</option>
+                </select></label>
+            </div>
+            <div class="kv"><span>发现国家范围（只读）</span><span id="sDiscovery">–</span></div>
+            <div class="kv"><span>最近检测</span><span id="sLastCheck">–</span></div>
+            <div><button class="btn gold" type="submit" id="btnSaveSettings">保存设置</button></div>
+          </form>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:18px">
+          <div class="panel" style="margin-top:0">
+            <h3>🔐 共用代理账号</h3><p class="hint">全部出口共用的代理账号；单口可在出口卡「账号」里单独设置。当前共用账号：<b id="sharedUser">–</b></p>
+            <form class="form" id="sharedAuthForm">
+              <div class="row2">
+                <label>账号<input type="text" id="sharedAuthUser" autocomplete="off" placeholder="3–32 位字母/数字/_/-"></label>
+                <label>密码<input type="password" id="sharedAuthPass" autocomplete="new-password" placeholder="8–64 位，无空格"></label>
+              </div>
+              <div><button class="btn gold sm" type="submit" id="btnSaveSharedAuth">修改共用账号</button></div>
+            </form>
+          </div>
+
+          <div class="panel" style="margin-top:0">
+            <h3>🛡️ 面板账号</h3><p class="hint">改账号/密码后需重新登录；改端口或安全后缀会重启面板并跳转新地址。密码留空表示不改。</p>
+            <form class="form" id="credForm">
+              <div class="row2">
+                <label>面板账号<input type="text" id="cUsername" autocomplete="off"></label>
+                <label>新密码（留空不改）<input type="password" id="cPassword" autocomplete="new-password"></label>
+              </div>
+              <div class="row2">
+                <label>网页管理端口<input type="number" id="cPort" min="1" max="65535" step="1"></label>
+                <label>登录安全后缀<input type="text" id="cSecret" autocomplete="off" placeholder="仅字母和数字"></label>
+              </div>
+              <div><button class="btn gold sm" type="submit" id="btnSaveCred">保存面板账号</button></div>
+            </form>
+          </div>
+        </div>
       </div>
 
-      <!-- Terminal Log Container -->
-      <div id="log_terminal_container" style="background: #050811; border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 10px; height: 400px; padding: 16px; overflow-y: auto; font-family: 'JetBrains Mono', Consolas, Courier, monospace; font-size: 12px; line-height: 1.5; text-align: left; white-space: pre-wrap; word-break: break-all; color: #a5b4fc; box-shadow: inset 0 4px 20px rgba(0,0,0,0.8); position: relative; margin-bottom: 20px;">
-        <div style="color: var(--text-secondary); text-align: center; margin-top: 150px;">
-          暂无今日运行日志记录。
+      <div class="two">
+        <div class="panel" style="margin-top:0">
+          <h3>🎯 Scamalytics 纯净度数据源</h3>
+          <p class="hint" id="scamStatus">正在读取配置…</p>
+          <form class="form" id="scamForm">
+            <div class="row2">
+              <label>API 用户名（user）<input type="text" id="scamUser" autocomplete="off"></label>
+              <label>API 密钥（key，留空不改）<input type="password" id="scamKey" autocomplete="new-password"></label>
+            </div>
+            <label>接口域名（host，可留空用默认）<input type="text" id="scamHost" autocomplete="off" placeholder="如 api11.scamalytics.com"></label>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn gold sm" type="submit" id="btnSaveScam">保存 Scamalytics 配置</button>
+              <button class="btn danger sm" type="button" id="btnClearScam">清除配置</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel" style="margin-top:0">
+          <h3>ℹ️ 版本与账号</h3><p class="hint">检查更新只查询，不自动升级。</p>
+          <div class="kv"><span>当前版本</span><span id="appVersion">–</span></div>
+          <div class="kv"><span>更新检查</span><span id="updateStatus">未检查</span></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+            <button class="btn ghost sm" id="btnCheckUpdate">检查更新</button>
+            <button class="btn danger sm" id="btnLogout">退出登录</button>
+          </div>
         </div>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <div style="display: flex; gap: 8px;">
-          <button type="button" onclick="copyLogContent()" class="btn-primary" style="height: 38px; padding: 0 16px; background: rgba(255,255,255,0.05); color: var(--text-primary); border: 1px solid var(--border-color);">
-            <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px; margin-right: 4px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" /></svg>
-            一键复制
-          </button>
-          <button type="button" onclick="exportLogContent()" class="btn-primary" style="height: 38px; padding: 0 16px; background: rgba(255,255,255,0.05); color: var(--text-primary); border: 1px solid var(--border-color);">
-            <svg xmlns="http://www.w3.org/2000/svg" style="width:14px; height:14px; margin-right: 4px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-            导出日志
-          </button>
+      <div class="panel">
+        <h3>📜 运行日志</h3><p class="hint">按类型筛选，排查问题不用 SSH。</p>
+        <div class="filters">
+          <select id="logFilter">
+            <option value="">全部日志</option><option value="conn">连接</option>
+            <option value="switch">切换</option><option value="probe">探测</option>
+            <option value="error">错误</option>
+          </select>
+          <button class="btn ghost sm" id="btnRefreshLogs">⟳ 刷新日志</button>
+          <span style="color:var(--muted);font-size:13px;align-self:center" id="logCount"></span>
         </div>
-        <button type="button" onclick="closeLogsModal()" style="height: 38px; padding: 0 20px; font-weight: 600; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); cursor: pointer;">关闭</button>
+        <div class="logs mono" id="logBox">切换到设置页后自动加载日志…</div>
       </div>
+    </section>
+
+    <p class="note">筋斗云 V2 · 基于 AimiliVPN 二次开发（GPL-3.0）·
+      TG 群 <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">https://t.me/bajiewankeji</a></p>
+  </main>
+</div>
+
+<nav class="tabbar" id="tabbar">
+  <button class="on" data-page="home">🏠 总览</button>
+  <button data-page="pool">🌐 节点池</button>
+  <button data-page="api">🤖 API</button>
+  <button data-page="set">⚙️ 设置</button>
+</nav>
+
+<!-- 换国家弹窗 -->
+<div class="mask" id="countryMask">
+  <div class="modal">
+    <h3 id="countryTitle">换国家</h3>
+    <p>选好国家，该出口切到「固定地区」：管家在该国节点里按纯净度和存活自动挑最优接上，出口 IP 随之变化，当前连接会短暂中断几秒。括号内为池内候选节点数。</p>
+    <div class="countries" id="countryGrid"></div>
+    <div class="row">
+      <button class="btn ghost" data-close="countryMask">取消</button>
+      <button class="btn gold" id="btnConfirmCountry">就换这个</button>
     </div>
   </div>
-</main>
+</div>
+
+<!-- 挑 IP 弹窗 -->
+<div class="mask" id="pickerMask">
+  <div class="modal" style="width:min(760px,100%)">
+    <h3 id="pickerTitle">挑 IP</h3>
+    <p>从节点池里亲手挑一个 IP 钉到这个出口。确认后先切换到该节点，再把该出口设为「固定 IP」模式。共享风险为估算值。</p>
+    <div class="filters">
+      <select id="pCountry"><option value="">全部国家</option></select>
+      <select id="pType">
+        <option value="">全部类型</option><option value="residential">住宅</option>
+        <option value="datacenter">机房</option><option value="unknown">类型未知</option>
+      </select>
+      <select id="pSort">
+        <option value="score">纯净度优先</option><option value="lat">延迟优先</option>
+      </select>
+      <input type="search" id="pQ" placeholder="搜索 IP / 节点 ID…">
+    </div>
+    <div id="pickerList" style="max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:9px;margin-bottom:18px"></div>
+    <div class="row">
+      <button class="btn ghost" data-close="pickerMask">取消</button>
+      <button class="btn gold" id="btnConfirmPicker">钉到这个出口</button>
+    </div>
+  </div>
+</div>
+
+<!-- 单口代理账号弹窗 -->
+<div class="mask" id="authMask">
+  <div class="modal">
+    <h3 id="authTitle">出口代理账号</h3>
+    <p id="authHint">给这个出口单独设账号密码；不设则用共用账号。改完立即生效，已连接的客户端需换新账号重连。</p>
+    <form class="form" id="authForm">
+      <label>账号<input type="text" id="authUser" autocomplete="off" placeholder="3–32 位字母/数字/_/-"></label>
+      <label>密码<input type="password" id="authPass" autocomplete="new-password" placeholder="8–64 位，无空格"></label>
+      <div class="row">
+        <button class="btn danger" type="button" id="btnClearAuth" style="margin-right:auto">恢复共用账号</button>
+        <button class="btn ghost" type="button" data-close="authMask">取消</button>
+        <button class="btn gold" type="submit" id="btnSaveAuth">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="exitMenu" style="position:fixed;z-index:70;display:none;width:320px;max-width:94vw;max-height:60vh;overflow-y:auto;
+  background:linear-gradient(165deg,#1e2752,#121830);border:1px solid rgba(245,185,66,.55);border-radius:16px;
+  box-shadow:0 24px 60px rgba(0,0,0,.6);padding:8px"></div>
+<div id="toast"></div>
+
 <script>
-let nodes=[], state={}, testingNodeIds = new Set();
-const favoriteRequestIds = new Set();
-let disconnectInFlight = false;
-let currentPage = 1;
-const pageSize = 50;
-let currentPageNodes = [];
-let selectedDiscoveryCountries = new Set();
-let discoveryCountriesInitialized = false;
-let discoveryCountriesDirty = false;
-let countryFilterSignature = "";
-let lastNodesSnapshotSignature = "";
-
-const $=id=>document.getElementById(id);
-const esc=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
-function fetchWithTimeout(resource, options = {}, timeoutMs = 20000) {
-  if (typeof AbortController === "undefined") return fetch(resource, options);
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(resource, Object.assign({}, options, { signal: controller.signal }))
-    .then(
-      response => { window.clearTimeout(timeoutId); return response; },
-      error => { window.clearTimeout(timeoutId); throw error; }
-    );
+"use strict";
+/* ============ 基础工具 ============ */
+const $ = id => document.getElementById(id);
+function esc(v){
+  return String(v == null ? "" : v).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
-async function readJsonResponse(response, fallbackMessage) {
-  let data = {};
-  try {
-    data = await response.json();
-  } catch (error) {
-    if (response.ok) throw new Error("服务器返回了无效数据");
+let toastTimer = null;
+function toast(msg){
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3600);
+}
+async function api(path, opts){
+  opts = opts || {};
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout || 30000);
+  let res;
+  try{
+    res = await fetch(path, {
+      method: opts.method || (opts.body ? "POST" : "GET"),
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: opts.body ? {"Content-Type":"application/json"} : undefined,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: ctrl.signal
+    });
+  }catch(e){
+    throw new Error(e && e.name === "AbortError" ? "请求超时，请稍后重试" : "连接服务器失败，请检查网络");
+  }finally{ clearTimeout(timer); }
+  let data = null;
+  try{ data = await res.json(); }catch(e){ /* 非 JSON 响应 */ }
+  if(!res.ok || (data && data.ok === false)){
+    const msg = (data && (data.error || data.message)) || ("请求失败（HTTP " + res.status + "）");
+    const err = new Error(msg); err.data = data; err.status = res.status;
+    throw err;
   }
-  if (!response.ok) throw new Error(data.error || `${fallbackMessage} (${response.status})`);
-  return data;
+  return data || {};
 }
-function formatUrlHost(hostname) {
-  const host = String(hostname || "");
-  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+/* 按钮防重复：执行期间禁用并改文案 */
+async function busy(btn, label, fn){
+  if(btn && btn.disabled) return;
+  const old = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; if(label) btn.textContent = label; }
+  try{ return await fn(); }
+  finally{ if(btn){ btn.disabled = false; btn.textContent = old; } }
+}
+function copyText(s, okMsg){
+  const done = () => toast(okMsg || "已复制 ✅");
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(s).then(done).catch(() => fallbackCopy(s, done));
+  }else fallbackCopy(s, done);
+}
+function fallbackCopy(s, done){
+  const ta = document.createElement("textarea");
+  ta.value = s; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand("copy"); done(); }
+  catch(e){ toast("复制失败，请手动选中复制"); }
+  ta.remove();
+}
+function fmtTime(v){
+  if(v == null || v === "") return "";
+  let d;
+  if(typeof v === "number") d = new Date(v > 1e12 ? v : v * 1000);
+  else d = new Date(String(v).replace(" ", "T"));
+  if(isNaN(d.getTime())) return String(v);
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate()) + " " +
+         p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+function fmtDur(sec){
+  if(sec == null || !isFinite(sec) || sec < 0) return "—";
+  if(sec < 3600) return Math.max(1, Math.round(sec/60)) + " 分钟";
+  if(sec < 86400) return (sec/3600).toFixed(1).replace(/\.0$/,"") + " 小时";
+  return (sec/86400).toFixed(1).replace(/\.0$/,"") + " 天";
+}
+const CC = {JP:"日本",KR:"韩国",US:"美国",TH:"泰国",VN:"越南",SG:"新加坡",TW:"台湾",HK:"香港",
+  GB:"英国",DE:"德国",AU:"澳大利亚",CA:"加拿大",FR:"法国",RU:"俄罗斯",ID:"印尼",PH:"菲律宾",
+  MY:"马来西亚",KH:"柬埔寨",IN:"印度",NL:"荷兰",ES:"西班牙",IT:"意大利",PL:"波兰",SE:"瑞典",
+  CH:"瑞士",AT:"奥地利",BE:"比利时",NO:"挪威",FI:"芬兰",DK:"丹麦",IE:"爱尔兰",PT:"葡萄牙",
+  CZ:"捷克",RO:"罗马尼亚",UA:"乌克兰",TR:"土耳其",BR:"巴西",MX:"墨西哥",AR:"阿根廷",CL:"智利",
+  ZA:"南非",EG:"埃及",AE:"阿联酋",IL:"以色列",NZ:"新西兰",MM:"缅甸",LA:"老挝",BN:"文莱",
+  NP:"尼泊尔",BD:"孟加拉",LK:"斯里兰卡",PK:"巴基斯坦",KZ:"哈萨克斯坦",UZ:"乌兹别克斯坦",
+  GE:"格鲁吉亚",AM:"亚美尼亚",AZ:"阿塞拜疆",MD:"摩尔多瓦",BG:"保加利亚",HR:"克罗地亚",
+  SK:"斯洛伐克",SI:"斯洛文尼亚",LT:"立陶宛",LV:"拉脱维亚",EE:"爱沙尼亚",HU:"匈牙利",
+  GR:"希腊",IS:"冰岛",LU:"卢森堡",MT:"马耳他",CY:"塞浦路斯",AL:"阿尔巴尼亚",RS:"塞尔维亚",
+  BA:"波黑",ME:"黑山",MK:"北马其顿",BY:"白俄罗斯",MN:"蒙古",BT:"不丹",MV:"马尔代夫",
+  PE:"秘鲁",CO:"哥伦比亚",VE:"委内瑞拉",EC:"厄瓜多尔",UY:"乌拉圭",PY:"巴拉圭",BO:"玻利维亚",
+  CR:"哥斯达黎加",PA:"巴拿马",GT:"危地马拉",DO:"多米尼加",PR:"波多黎各",JM:"牙买加",
+  NG:"尼日利亚",KE:"肯尼亚",GH:"加纳",MA:"摩洛哥",DZ:"阿尔及利亚",TN:"突尼斯",QA:"卡塔尔",
+  SA:"沙特",KW:"科威特",OM:"阿曼",JO:"约旦",LB:"黎巴嫩",IQ:"伊拉克",IR:"伊朗",AF:"阿富汗",
+  CN:"中国",MO:"澳门",KP:"朝鲜",FJ:"斐济",PG:"巴布亚新几内亚"};
+function ccName(cc){ return CC[cc] || cc || "未知"; }
+const RISK = {low:["共享低","low"],mid:["共享中","mid"],high:["共享高","high"],unknown:["共享未知","unknown"]};
+function riskBadge(r){
+  const m = RISK[r] || RISK.unknown;
+  return '<span class="risk ' + m[1] + '">' + m[0] + '</span>';
+}
+function scoreClass(s){ return s >= 90 ? "g" : s >= 70 ? "a" : s >= 0 ? "r" : "u"; }
+function scoreColor(s){ return s >= 90 ? "var(--green)" : s >= 70 ? "var(--amber)" : "var(--red)"; }
+function typeLabel(t){
+  if(t === "residential" || t === "mobile") return ["住宅","home"];
+  if(t === "datacenter" || t === "hosting") return ["机房","dc"];
+  return ["类型未知","unk"];
+}
+function normType(t){
+  if(t === "residential" || t === "mobile") return "residential";
+  if(t === "datacenter" || t === "hosting") return "datacenter";
+  return "unknown";
+}
+/* 由纯净度推算共享风险（与后端 shared_risk_of 同口径，估算） */
+function estRisk(purity){
+  if(!purity || typeof purity !== "object") return "unknown";
+  const s = typeof purity.score === "number" ? purity.score : -1;
+  if(s < 0) return "unknown";
+  if(purity.proxy) return s < 70 ? "high" : "mid";
+  if(s >= 95) return "low";
+  if(s >= 80) return "mid";
+  return "high";
 }
 
-let activeModalId = "";
-let modalReturnFocus = null;
-let previousBodyOverflow = "";
-function showModal(id, preferredFocusSelector) {
-  const modal = $(id);
-  if (!modal) return;
-  modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  previousBodyOverflow = document.body.style.overflow;
-  activeModalId = id;
-  modal.style.display = "flex";
-  modal.setAttribute("aria-hidden", "false");
-  document.body.style.overflow = "hidden";
-  window.setTimeout(() => {
-    const preferred = preferredFocusSelector ? modal.querySelector(preferredFocusSelector) : null;
-    const first = preferred || modal.querySelector('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
-    const focusTarget = first || modal.querySelector(".modal-content");
-    if (focusTarget) focusTarget.focus();
-  }, 0);
-}
-function hideModal(id) {
-  const modal = $(id);
-  if (!modal) return;
-  modal.style.display = "none";
-  modal.setAttribute("aria-hidden", "true");
-  if (activeModalId === id) {
-    activeModalId = "";
-    document.body.style.overflow = previousBodyOverflow;
-    const returnTarget = modalReturnFocus;
-    modalReturnFocus = null;
-    if (returnTarget && document.contains(returnTarget)) returnTarget.focus();
+/* ============ 全局状态 ============ */
+let EXITS = [];          // ./api/exits 的 exits
+let POOL = [];           // ./api/exits 的 nodes（精简池：id/score/country/ip/proto/shared_risk/type）
+let PROBE = null;        // ./api/exits 的 probe
+let EXIT_COUNT = 0, MAX_EXITS = 8, SHARED_USER = "";
+let NODES = [];          // ./api/nodes 的 nodes（全量）
+let STATE = {};          // ./api/nodes 的 state
+let FAVS = new Set();
+let curPage = "home";
+let poolPage = 1;
+const PAGE_SIZE = 20;
+let exitsLoading = false, nodesLoading = false, logsLoaded = false, scamLoaded = false;
+
+/* ============ 节点字段防御式取值 ============ */
+function nIp(n){ return n.ip || n.remote_host || ""; }
+function nCC(n){
+  let cc = String(n.country_short || n.geo_country_short || "").trim().toUpperCase();
+  if(!cc && n.country && /^[A-Za-z]{2}$/.test(String(n.country).trim()))
+    cc = String(n.country).trim().toUpperCase();
+  if(!cc && n.id){
+    const pre = String(n.id).split("_")[0].toUpperCase();
+    if(/^[A-Z]{2}$/.test(pre)) cc = pre;
   }
+  return cc;
 }
-function closeActiveModal() {
-  if (activeModalId === "credentials_modal") closeCredentialsModal();
-  else if (activeModalId === "network_modal") closeNetworkModal();
-  else if (activeModalId === "gateway_modal") closeGatewayModal();
-  else if (activeModalId === "logs_modal") closeLogsModal();
+function nScore(n){
+  if(n.purity && typeof n.purity.score === "number") return n.purity.score;
+  return -1;
 }
-document.querySelectorAll(".modal").forEach(modal => {
-  modal.addEventListener("mousedown", event => {
-    if (event.target === modal && activeModalId === modal.id) closeActiveModal();
-  });
-});
-document.addEventListener("keydown", event => {
-  if (!activeModalId) return;
-  const modal = $(activeModalId);
-  if (!modal) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeActiveModal();
-    return;
+function nType(n){
+  return normType(n.ip_type || (n.purity && n.purity.type) || n.type || "");
+}
+function nLat(n){
+  const v = (typeof n.latency_ms === "number" && n.latency_ms > 0) ? n.latency_ms
+          : (typeof n.ping === "number" && n.ping > 0) ? n.ping : null;
+  return v;
+}
+function nOwner(n){ return n.owner || n.as_name || n.asn || ""; }
+function nStatus(n){  // alive | wait | dead
+  const s = String(n.probe_status || "").toLowerCase();
+  if(s === "alive" || s === "available" || n.active) return "alive";
+  if(s === "unavailable" || s === "dead" || s === "failed") return "dead";
+  return "wait";
+}
+function nUptimeSec(n){
+  if(typeof n.uptime_ms === "number" && n.uptime_ms > 0) return n.uptime_ms / 1000;
+  const t = n.first_seen_at || n.fetched_at || n.first_seen || null;
+  if(t){
+    const ts = typeof t === "number" ? (t > 1e12 ? t/1000 : t) : Date.parse(t)/1000;
+    if(isFinite(ts) && ts > 0) return Math.max(0, Date.now()/1000 - ts);
   }
-  if (event.key !== "Tab") return;
-  const focusable = Array.from(modal.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
-  if (!focusable.length) {
-    event.preventDefault();
-    modal.querySelector(".modal-content").focus();
-    return;
+  return null;
+}
+function poolById(id){ return POOL.find(x => x.id === id) || null; }
+function nodeLatById(id){
+  const n = NODES.find(x => x.id === id);
+  return n ? nLat(n) : null;
+}
+function boundNodeIds(exceptExit){
+  return new Set(EXITS.filter(e => e.id !== exceptExit && e.node_id).map(e => e.node_id));
+}
+
+/* ============ 数据加载 ============ */
+async function loadExits(silent){
+  if(exitsLoading) return;
+  exitsLoading = true;
+  try{
+    const d = await api("./api/exits", {timeout: 20000});
+    EXITS = Array.isArray(d.exits) ? d.exits : [];
+    POOL = Array.isArray(d.nodes) ? d.nodes : [];
+    PROBE = d.probe || null;
+    EXIT_COUNT = typeof d.exit_count === "number" ? d.exit_count : EXITS.length;
+    MAX_EXITS = typeof d.max_exits === "number" && d.max_exits > 0 ? d.max_exits : 8;
+    SHARED_USER = d.shared_user || SHARED_USER;
+    $("engineDot").classList.remove("bad");
+    $("engineText").textContent = "引擎运行中";
+    renderStats(); renderExits(); renderCountSel();
+    $("sharedUser").textContent = SHARED_USER || "–";
+    $("apiExitList").textContent = EXITS.length
+      ? EXITS.map(e => "出口" + e.id + " :" + e.port).join(" · ") : "暂无出口";
+  }catch(e){
+    $("engineDot").classList.add("bad");
+    $("engineText").textContent = "引擎连接异常";
+    if(!silent) toast("加载出口失败：" + e.message);
+    if(!EXITS.length)
+      $("exitGrid").innerHTML = '<div class="empty">出口加载失败：' + esc(e.message) +
+        '<br><button class="btn ghost sm" style="margin-top:12px" onclick="loadExits()">重试</button></div>';
+  }finally{ exitsLoading = false; }
+}
+async function loadNodes(silent){
+  if(nodesLoading) return;
+  nodesLoading = true;
+  try{
+    const d = await api("./api/nodes", {timeout: 25000});
+    NODES = Array.isArray(d.nodes) ? d.nodes : [];
+    STATE = d.state || {};
+    FAVS = new Set(Array.isArray(STATE.favorite_node_ids) ? STATE.favorite_node_ids : []);
+    renderCountryOptions(); renderPool(); fillSettings();
+    const ver = STATE.app_version_label || STATE.app_version || "";
+    if(ver){ $("verBadge").textContent = "V2 · 多出口版 · " + ver; $("appVersion").textContent = ver; }
+    $("sideMeta").textContent = STATE.last_check_message || "";
+  }catch(e){
+    if(!silent) toast("加载节点池失败：" + e.message);
+    if(!NODES.length)
+      $("nodeBody").innerHTML = '<tr><td colspan="9" class="empty">节点池加载失败：' + esc(e.message) + '</td></tr>';
+  }finally{ nodesLoading = false; }
+}
+async function loadAll(silent){ await Promise.all([loadExits(silent), loadNodes(silent)]); }
+
+/* ============ 总览：统计卡 ============ */
+function renderStats(){
+  const online = EXITS.filter(e => e.status === "online").length;
+  $("statOnline").innerHTML = online + "<small> / " + EXITS.length + "</small>";
+  $("statOnlineD").textContent = !EXITS.length ? "暂无出口"
+    : online === EXITS.length ? "▲ 全部健康" : "有 " + (EXITS.length - online) + " 个出口未在线，看卡片上的原因";
+  const scores = EXITS.map(e => e.purity).filter(s => typeof s === "number" && s >= 0);
+  if(scores.length){
+    const avg = Math.round(scores.reduce((a,b) => a+b, 0) / scores.length);
+    $("statPurity").innerHTML = avg + "<small> 分</small>";
+    $("statPurityD").textContent = avg >= 90 ? "▲ 高纯净区间" : avg >= 70 ? "中等，养号口建议换更纯的" : "偏低，建议同国换优或挑 IP";
+  }else{
+    $("statPurity").textContent = "未测";
+    $("statPurityD").textContent = "出口纯净度还没测出来";
   }
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+  const alive = PROBE && typeof PROBE.alive === "number" ? PROBE.alive : POOL.length;
+  $("statPool").innerHTML = alive + "<small> 个</small>";
+  const byCC = {};
+  POOL.forEach(n => { const c = String(n.country || "").toUpperCase(); if(c) byCC[c] = (byCC[c]||0)+1; });
+  const top = Object.entries(byCC).sort((a,b) => b[1]-a[1]).slice(0,3)
+    .map(([c,v]) => ccName(c) + " " + v).join(" · ");
+  $("statPoolD").textContent = top || "池内暂无候选节点";
+  if(PROBE && (typeof PROBE.probed === "number" || typeof PROBE.alive === "number")){
+    $("statProbe").innerHTML = (PROBE.alive != null ? PROBE.alive : "–") +
+      "<small> / " + (PROBE.probed != null ? PROBE.probed : "–") + " 存活</small>";
+    $("statProbeD").textContent = PROBE.last_run ? "上次探测 " + fmtTime(PROBE.last_run) : "探测进行中…";
+  }else{
+    $("statProbe").textContent = "–";
+    $("statProbeD").textContent = "暂无探测数据";
   }
-});
-const renderedHtmlCache = new WeakMap();
-function setHtmlIfChanged(element, html) {
-  if (!element || renderedHtmlCache.get(element) === html) return false;
-  element.innerHTML = html;
-  renderedHtmlCache.set(element, html);
-  return true;
+  $("homeSub").textContent = EXITS.length
+    ? EXITS.length + " 个出口各自钉一个节点，一号一 IP，互不干扰。"
+    : "每个出口各自钉一个节点，一号一 IP，互不干扰。";
 }
-function isPageVisible() {
-  return typeof document.hidden !== "boolean" || !document.hidden;
-}
-const base=p=>(p||"").split(/[\\/]/).pop();
-function time(ts){return ts?new Date(ts*1000).toLocaleString():"从未"}
-function speed(v){return v?`${(v*8/1000/1000).toFixed(1)} Mbps`:"-"}
-
-const translateQuality = q => {
-  const dict = {"normal": "普通", "proxy": "代理", "datacenter": "数据中心", "mobile": "移动端"};
-  return dict[q] || q || "-";
-};
-
-const translateIpType = t => {
-  const dict = {"residential": "住宅 IP", "hosting": "机房 IP", "mobile": "移动网", "unknown": "未知", "proxy": "代理 IP"};
-  return dict[t] || t || "-";
-};
-
-const translateConfidence = value => ({high: "高", medium: "中", low: "低"}[value] || "未知");
-
-const translateCountry = c => {
-  const dict = {
-    "Japan": "日本",
-    "Korea Republic of": "韩国",
-    "Korea": "韩国",
-    "Republic of Korea": "韩国",
-    "Thailand": "泰国",
-    "United States": "美国",
-    "United Kingdom": "英国",
-    "Russian Federation": "俄罗斯",
-    "Russian": "俄罗斯",
-    "Viet Nam": "越南",
-    "Vietnam": "越南",
-    "China": "中国",
-    "Taiwan": "台湾",
-    "Taiwan Province of China": "台湾",
-    "Hong Kong": "香港",
-    "Singapore": "新加坡",
-    "Malaysia": "马来西亚",
-    "Indonesia": "印度尼西亚",
-    "India": "印度",
-    "Philippines": "菲律宾",
-    "Australia": "澳大利亚",
-    "New Zealand": "新西兰",
-    "Canada": "加拿大",
-    "Ukraine": "乌克兰",
-    "France": "法国",
-    "Germany": "德国",
-    "Netherlands": "荷兰",
-    "Sweden": "瑞典",
-    "Norway": "挪威",
-    "Spain": "西班牙",
-    "Turkey": "土耳其",
-    "South Africa": "南非",
-    "Brazil": "巴西",
-    "Argentina": "阿根廷",
-    "Chile": "智利",
-    "Mexico": "墨西哥",
-    "Egypt": "埃及",
-    "Romania": "罗马尼亚",
-    "Poland": "波兰",
-    "Kazakhstan": "哈萨克斯坦",
-    "Georgia": "格鲁吉亚",
-    "Mongolia": "蒙古",
-    "Saudi Arabia": "沙特阿拉伯",
-    "Iran": "伊朗",
-    "Iraq": "伊拉克",
-    "Colombia": "哥伦比亚",
-    "Cambodia": "柬埔寨",
-    "Ireland": "爱尔兰",
-    "Italy": "意大利",
-    "Switzerland": "瑞士",
-    "Belgium": "比利时",
-    "Austria": "奥地利",
-    "Denmark": "丹麦",
-    "Finland": "芬兰",
-    "Portugal": "葡萄牙",
-    "Greece": "希腊",
-    "Czech Republic": "捷克",
-    "Hungary": "匈牙利",
-    "Israel": "以色列",
-    "United Arab Emirates": "阿联酋",
-    "UAE": "阿联酋",
-    "Macao": "澳门",
-    "Macau": "澳门",
-    "Iceland": "冰岛",
-    "Luxembourg": "卢森堡"
-  };
-  return dict[c] || c || "-";
-};
-
-const translateStatus = s => {
-  const dict = {"available": "可用", "unavailable": "不可用", "testing": "检测中", "not_checked": "待检测"};
-  return dict[s] || s || "待检测";
-};
-
-function getLatencyClass(ms) {
-  if (!ms) return '';
-  if (ms < 50) return 'latency-good';
-  if (ms < 150) return 'latency-medium';
-  return 'latency-poor';
+function renderCountSel(){
+  const sel = $("exitCountSel");
+  const opts = [2,4,6,8].filter(v => v <= MAX_EXITS);
+  if(EXIT_COUNT && !opts.includes(EXIT_COUNT)) opts.push(EXIT_COUNT);
+  opts.sort((a,b) => a-b);
+  sel.innerHTML = opts.map(v =>
+    '<option value="' + v + '"' + (v === EXIT_COUNT ? " selected" : "") + '>' + v + ' 个</option>').join("");
 }
 
-function countryFlag(countryShort) {
-  const code = String(countryShort || "").trim().toUpperCase();
-  if (!/^[A-Z]{2}$/.test(code)) return "";
-  return Array.from(code)
-    .map(char => String.fromCodePoint(char.charCodeAt(0) + 127397))
-    .join("");
-}
-
-function nodeLatencyHtml(node) {
-  const measured = Number(node && node.latency_ms) || 0;
-  if (measured > 0) {
-    return `<span class="latency-val ${getLatencyClass(measured)}" title="本机实测延迟">${measured} ms</span>`;
+/* ============ 总览：出口卡 ============ */
+function proxyAddr(e){
+  let b = String(e.import_b || "");
+  if(b){
+    if(b.includes("@:")) b = b.replace("@:", "@" + location.hostname + ":");
+    return "socks5://" + b;
   }
-  const estimated = Number(node && node.ping) || 0;
-  if (estimated > 0) {
-    return `<span class="latency-val latency-estimated" title="VPNGate 官方公示值，仅供参考、非本机实测">~${estimated} ms<span class="latency-source">预估</span></span>`;
+  return "socks5://" + (e.auth_user || "用户") + ":密码@" + location.hostname + ":" + e.port;
+}
+function importLine(e){
+  let a = String(e.import_a || "");
+  if(a){
+    if(a.startsWith(":")) a = location.hostname + a;
+    return a;
   }
-  return "-";
+  return location.hostname + ":" + e.port + ":" + (e.auth_user || "") + ":密码";
 }
-
-function syncDiscoveryCountriesFromState() {
-  if (discoveryCountriesInitialized && discoveryCountriesDirty) return;
-  const saved = Array.isArray(state.discovery_countries) ? state.discovery_countries : [];
-  selectedDiscoveryCountries = new Set(
-    saved
-      .map(code => String(code || "").trim().toUpperCase())
-      .filter(code => /^[A-Z]{2}$/.test(code))
-  );
-  discoveryCountriesInitialized = true;
+function statusBadge(e){
+  const s = String(e.status || "").toLowerCase();
+  if(s === "online") return '<span class="badge ok">● 在线</span>';
+  if(s === "failed" || s === "error" || s === "dead") return '<span class="badge err">● ' + esc(e.status) + '</span>';
+  if(s === "stopped" || s === "off" || s === "disabled") return '<span class="badge off">● 已停止</span>';
+  return '<span class="badge warn">● ' + esc(e.status || "未知") + '</span>';
 }
-
-function updateCountryFilterLabel() {
-  const label = $("country_filter_label");
-  if (!label) return;
-  const count = selectedDiscoveryCountries.size;
-  label.textContent = count ? `已选 ${count} 个国家` : "所有国家";
+function modeValue(e){
+  const p = e.policy || {};
+  if(p.mode === "fixed") return "fixed";
+  if(p.country) return "region";
+  return "auto";
 }
-
-function updateCountryFilter() {
-  syncDiscoveryCountriesFromState();
-  const countries = new Map();
-  nodes.forEach(node => {
-    if (!node) return;
-    const code = String(node.country_short || "").trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(code)) return;
-    const current = countries.get(code) || {
-      code,
-      name: translateCountry(node.country) || code,
-      count: 0,
-    };
-    current.count += 1;
-    countries.set(code, current);
-  });
-  selectedDiscoveryCountries.forEach(code => {
-    if (!countries.has(code)) {
-      countries.set(code, { code, name: code, count: 0 });
-    }
-  });
-  // Countries available at the source, even when the current discovery
-  // filter hides them: without this the filter locks itself in, because
-  // only the already-fetched countries would ever be offered.
-  (Array.isArray(state.available_countries) ? state.available_countries : []).forEach(item => {
-    const code = String((item && item.code) || "").trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(code)) return;
-    if (!countries.has(code)) {
-      countries.set(code, { code, name: item.name || code, count: Number(item.count) || 0 });
-    }
-  });
-  const options = Array.from(countries.values()).sort((a, b) =>
-    a.name.localeCompare(b.name, "zh-CN") || a.code.localeCompare(b.code)
-  );
-  const signature = JSON.stringify(options);
-  if (signature !== countryFilterSignature) {
-    const container = $("country_filter_options");
-    container.innerHTML = options.length
-      ? options.map(item => `
-          <label class="country-option">
-            <input
-              class="country-option-input"
-              type="checkbox"
-              value="${esc(item.code)}"
-              ${selectedDiscoveryCountries.has(item.code) ? "checked" : ""}
-              onchange="toggleDiscoveryCountry(this)"
-            >
-            <span class="country-option-box" aria-hidden="true"></span>
-            <span class="country-option-flag" aria-hidden="true">${esc(countryFlag(item.code))}</span>
-            <span class="country-option-name">${esc(item.name)}</span>
-            <span class="country-option-count">${item.count}</span>
-          </label>
-        `).join("")
-      : '<div style="padding:12px; color:var(--text-secondary); font-size:13px;">暂无国家数据</div>';
-    countryFilterSignature = signature;
+function exitCard(e){
+  const cc = String(e.country || (e.policy && e.policy.country) || "").toUpperCase();
+  const p = e.policy || {};
+  const score = typeof e.purity === "number" ? e.purity : -1;
+  const risk = e.shared_risk || "unknown";
+  const riskPct = risk === "low" ? 18 : risk === "mid" ? 52 : risk === "high" ? 86 : 0;
+  const riskColor = risk === "low" ? "var(--green)" : risk === "mid" ? "var(--amber)"
+                  : risk === "high" ? "var(--red)" : "var(--muted)";
+  const lat = typeof e.latency_ms === "number" && e.latency_ms > 0 ? Math.round(e.latency_ms) : null;
+  const tl = typeLabel(e.node_type);
+  const mv = modeValue(e);
+  const isFav = e.node_id && FAVS.has(e.node_id);
+  const stopped = ["stopped","off","disabled"].includes(String(e.status || "").toLowerCase());
+  const started = e.started_at ? " · 启动于 " + fmtTime(e.started_at) : "";
+  const lockTxt = p.country ? " · 锁定 " + ccName(String(p.country).toUpperCase()) : "";
+  const authTxt = e.auth_mode === "own" ? "独立账号 " + (e.auth_user || "")
+                : "共用账号 " + (e.auth_user || SHARED_USER || "");
+  let html = '<article class="exit">'
+    + '<div class="head"><div class="flag">' + esc(cc || "??") + '</div>'
+    + '<div><div class="name">出口 ' + esc(e.id) + ' · ' + esc(ccName(cc)) + '</div>'
+    + '<div class="sub">代理口 ' + esc(e.port) + (e.proto ? " · " + esc(String(e.proto).toUpperCase()) + " 隧道" : "")
+    + lockTxt + started + '</div></div>'
+    + statusBadge(e) + '</div>'
+    + '<div class="ip">' + esc(e.exit_ip || "—") + '</div>'
+    + '<div class="isp">节点 IP ' + esc(e.node_ip || "—")
+    + ' · <span class="pill ' + tl[1] + '">' + tl[0] + '</span>'
+    + (e.node_id ? ' · <span class="mono" style="font-size:12px">' + esc(e.node_id) + '</span>' : "")
+    + '<br>' + esc(authTxt) + '</div>';
+  if(e.fail_reason) html += '<div class="fail">⚠ ' + esc(e.fail_reason) + '</div>';
+  if(e.policy_note) html += '<div class="pnote">' + esc(e.policy_note) + '</div>';
+  if(e.manual_check && typeof e.manual_check === "object"){
+    const mc = e.manual_check;
+    const bits = [];
+    if(mc.exit_ip) bits.push("实测出口 " + mc.exit_ip);
+    if(mc.country) bits.push(ccName(String(mc.country).toUpperCase()));
+    if(typeof mc.latency_ms === "number") bits.push(Math.round(mc.latency_ms) + "ms");
+    if(mc.time || mc.checked_at) bits.push(fmtTime(mc.time || mc.checked_at));
+    if(bits.length) html += '<div class="isp">上次检测：' + esc(bits.join(" · ")) + '</div>';
   }
-  document.querySelectorAll(".country-option-input").forEach(input => {
-    input.checked = selectedDiscoveryCountries.has(input.value);
-  });
-  updateCountryFilterLabel();
+  html += '<div class="meters">'
+    + '<div class="meter"><div class="k"><span>纯净度</span></div>'
+    + '<div class="v" style="color:' + (score >= 0 ? scoreColor(score) : "var(--muted)") + '">'
+    + (score >= 0 ? score : "未测") + '</div>'
+    + '<div class="bar"><i style="width:' + Math.max(0, Math.min(100, score)) + '%;background:'
+    + (score >= 0 ? scoreColor(score) : "var(--muted)") + '"></i></div></div>'
+    + '<div class="meter"><div class="k"><span>共享风险</span><span>估算</span></div>'
+    + '<div class="v" style="font-size:16px;padding-top:5px">' + riskBadge(risk) + '</div>'
+    + '<div class="bar"><i style="width:' + riskPct + '%;background:' + riskColor + '"></i></div></div>'
+    + '<div class="meter"><div class="k"><span>延迟</span></div>'
+    + '<div class="v">' + (lat != null ? lat + '<small style="font-size:12px;color:var(--muted)"> ms</small>' : "—") + '</div>'
+    + '<div class="bar"><i style="width:' + (lat != null ? Math.max(8, 100 - lat/12) : 0) + '%;background:var(--cyan)"></i></div></div>'
+    + '</div>'
+    + '<div class="proxy"><span>socks5://' + esc(e.auth_user || "用户") + ':••••••@'
+    + esc(location.hostname) + ':' + esc(e.port) + '</span>'
+    + '<button class="btn ghost sm" data-act="copyProxy" data-exit="' + esc(e.id) + '">复制代理</button>'
+    + '<button class="btn ghost sm" data-act="copyImport" data-exit="' + esc(e.id) + '">导入行</button></div>'
+    + '<div class="modeRow"><label>选线模式 <select data-mode="' + esc(e.id) + '" style="padding:7px 10px;font-size:13px">'
+    + '<option value="auto"' + (mv === "auto" ? " selected" : "") + '>自动选线</option>'
+    + '<option value="region"' + (mv === "region" ? " selected" : "") + '>固定地区' + (p.country ? "（" + esc(ccName(String(p.country).toUpperCase())) + "）" : "") + '</option>'
+    + '<option value="fixed"' + (mv === "fixed" ? " selected" : "") + '>固定 IP</option>'
+    + '<option value="fav">仅用收藏</option>'
+    + '</select></label>'
+    + '<label>IP 类型 <select data-iptype="' + esc(e.id) + '" style="padding:7px 10px;font-size:13px">'
+    + '<option value="any"' + ((p.ip_type || "any") === "any" ? " selected" : "") + '>不限</option>'
+    + '<option value="residential"' + (p.ip_type === "residential" ? " selected" : "") + '>住宅</option>'
+    + '<option value="datacenter"' + (p.ip_type === "datacenter" ? " selected" : "") + '>机房</option>'
+    + '</select></label></div>'
+    + '<div class="actions">'
+    + '<button class="btn gold sm" data-act="pick" data-exit="' + esc(e.id) + '">🎯 挑 IP</button>'
+    + '<button class="btn ghost sm" data-act="country" data-exit="' + esc(e.id) + '">🌍 换国家</button>'
+    + '<button class="btn ghost sm" data-act="sameBest" data-exit="' + esc(e.id) + '">⟳ 同国换优</button>'
+    + '<button class="btn ghost sm" data-act="check" data-exit="' + esc(e.id) + '">✓ 检测</button>'
+    + '<button class="btn ghost sm" data-act="fav" data-exit="' + esc(e.id) + '">' + (isFav ? "⭐ 已收藏" : "☆ 收藏节点") + '</button>'
+    + '<button class="btn ghost sm" data-act="auth" data-exit="' + esc(e.id) + '">🔐 账号</button>'
+    + (stopped
+        ? '<button class="btn ghost sm" data-act="start" data-exit="' + esc(e.id) + '">▶ 启动</button>'
+        : '<button class="btn ghost sm" data-act="stop" data-exit="' + esc(e.id) + '">⏸ 停止</button>')
+    + '</div></article>';
+  return html;
 }
-
-function setCountryFilterOpen(open) {
-  const button = $("country_filter_button");
-  const panel = $("country_filter_panel");
-  if (!button || !panel) return;
-  button.setAttribute("aria-expanded", open ? "true" : "false");
-  panel.hidden = !open;
+function renderExits(){
+  $("exitGrid").innerHTML = EXITS.length ? EXITS.map(exitCard).join("")
+    : '<div class="empty">暂无出口，调整上方出口数量试试。</div>';
 }
+function findExit(id){ return EXITS.find(e => String(e.id) === String(id)) || null; }
 
-function toggleDiscoveryCountry(input) {
-  const code = String(input.value || "").trim().toUpperCase();
-  if (!/^[A-Z]{2}$/.test(code)) return;
-  if (input.checked) selectedDiscoveryCountries.add(code);
-  else selectedDiscoveryCountries.delete(code);
-  discoveryCountriesDirty = true;
-  currentPage = 1;
-  updateCountryFilterLabel();
-  render();
-}
-
-function clearDiscoveryCountries(event) {
-  if (event) event.stopPropagation();
-  selectedDiscoveryCountries.clear();
-  discoveryCountriesDirty = true;
-  document.querySelectorAll(".country-option-input").forEach(input => {
-    input.checked = false;
-  });
-  currentPage = 1;
-  updateCountryFilterLabel();
-  render();
-  // Persist the reset immediately: the selection IS the fetch filter, so
-  // clearing it without a refresh would leave the JP-only list in place.
-  const refreshBtn = $("refresh");
-  if (refreshBtn) refreshBtn.click();
-}
-
-function getFilteredNodes() {
-  const selectedIpType = $("ip_type_filter").value;
-  const selectedStatus = $("status_filter").value;
-  return nodes.filter(n => {
-    if (!n) return false;
-    const countryCode = String(n.country_short || "").trim().toUpperCase();
-    if (selectedDiscoveryCountries.size && !selectedDiscoveryCountries.has(countryCode)) {
-      return false;
-    }
-    if (selectedIpType) {
-      if (selectedIpType === "residential" && !["residential", "mobile"].includes(n.ip_type)) {
-        return false;
-      }
-      if (selectedIpType === "hosting" && n.ip_type !== "hosting") {
-        return false;
-      }
-    }
-    if (selectedStatus === "available" && n.probe_status !== "available" && !n.active) {
-      return false;
-    }
-    if (selectedStatus === "not_checked" && (n.probe_status !== "not_checked" || n.active)) {
-      return false;
-    }
-    if (selectedStatus === "testing" && n.probe_status !== "testing") {
-      return false;
-    }
-    if (selectedStatus === "unavailable" && (n.probe_status !== "unavailable" || n.active)) {
-      return false;
-    }
-    const favoriteIds = Array.isArray(state.favorite_node_ids) ? state.favorite_node_ids : [];
-    if (showFavoritesOnly && !favoriteIds.includes(n.id)) {
-      return false;
-    }
-    return true;
-  });
-}
-
-function nodePurityScore(n) {
-  const p = (n && n.purity && typeof n.purity === "object" && !n.purity.error) ? n.purity : null;
-  const s = p ? Number(p.score) : NaN;
-  return Number.isFinite(s) ? s : null;
-}
-
-function stableSortNodes() {
-  nodes.sort((a, b) => {
-    if (!a || !b) return 0;
-    const aPurity = nodePurityScore(a);
-    const bPurity = nodePurityScore(b);
-    if (aPurity !== null && bPurity !== null && bPurity !== aPurity) {
-      return bPurity - aPurity;
-    }
-    if (aPurity !== null && bPurity === null) return -1;
-    if (aPurity === null && bPurity !== null) return 1;
-    // Equal purity: longer-lived node first (less likely to drop mid-session).
-    const aUptime = Number(a.uptime_ms) || 0;
-    const bUptime = Number(b.uptime_ms) || 0;
-    if (bUptime !== aUptime) {
-      return bUptime - aUptime;
-    }
-    const aScore = a.score || 0;
-    const bScore = b.score || 0;
-    if (bScore !== aScore) {
-      return bScore - aScore;
-    }
-    const aId = a.id || "";
-    const bId = b.id || "";
-    return aId.localeCompare(bId);
+/* ============ 出口操作 ============ */
+async function doSwitch(exitId, nodeId, btn){
+  return busy(btn, "切换中…", async () => {
+    const d = await api("./api/exits/switch", {body:{exit:Number(exitId), node_id:nodeId}, timeout:90000});
+    if(d.fallback) toast("出口 " + exitId + " 指定节点没连上，已同国兜底到 " + (d.actual_node || "其他节点"));
+    else toast("出口 " + exitId + " 已切换 ✅");
+    await loadExits(true);
+    return d;
   });
 }
-
-function render(){
-  const versionLabel = state.app_version_label || "V1.0.3 筋斗云版";
-  if ($("github_version_label")) $("github_version_label").textContent = versionLabel;
-  if ($("current_version_label")) $("current_version_label").textContent = versionLabel;
-  if ($("deployment_mode_label")) {
-    const modeLabel = state.deployment_mode_label || "Python 源码";
-    $("deployment_mode_label").textContent = `${modeLabel}部署 · 更新通道：main`;
-  }
-
-  const activeNode = nodes.find(n => n && n.active);
-  
-  // Render separated Active Node Card
-  const activeCardContainer = $("active_node_card");
-  let activeCardHtml = "";
-  if (state.is_connecting && !activeNode) {
-    const busyTitle = state.maintenance_running ? "正在更新节点" : "正在连接";
-    const busyLatency = state.maintenance_running ? "节点检测中" : (state.active_node_latency || "正在连接...");
-    const busyMessage = state.last_check_message || (state.maintenance_running ? "正在后台拉取并检测节点，已完成的结果会实时显示在下方列表。" : "正在与 VPN 节点建立加密隧道，请稍候...");
-    activeCardHtml = `
-      <div class="active-card" style="background: var(--bg-surface); border-color: var(--warning); box-shadow: 0 0 15px rgba(245, 158, 11, 0.15);">
-        <div class="active-card-info">
-          <div class="stat-icon-wrapper" style="background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.3); width: 48px; height: 48px; border-radius: 12px;">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stat-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" style="color: #f59e0b; width: 24px; height: 24px; animation: spin 2s linear infinite;"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18" /></svg>
-          </div>
-          <div class="active-card-details">
-            <div class="active-card-title" style="color: var(--text-primary);">
-              <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border-color: rgba(245, 158, 11, 0.3);"><span class="badge-pulse" style="background: #f59e0b;"></span>${esc(busyTitle)}</span>
-              <strong>${esc(busyLatency)}</strong>
-            </div>
-            <div class="active-card-meta" style="margin-top: 4px;">
-              ${esc(busyMessage)}
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  } else if (activeNode) {
-    const latencyText = nodeLatencyHtml(activeNode);
-    const displayLocation = activeNode.location || translateCountry(activeNode.country) || "-";
-    const declaredFlag = countryFlag(activeNode.country_short);
-    const locationFlag = countryFlag(activeNode.geo_country_short || activeNode.country_short);
-    const ipTypeTitle = `${translateIpType(activeNode.ip_type)} · 置信度：${translateConfidence(activeNode.ip_type_confidence)} · 来源：${(activeNode.ip_type_sources || []).join(" + ") || "未知"}`;
-    activeCardHtml = `
-      <div class="active-card">
-        <div class="active-card-info">
-          <div class="stat-icon-wrapper" style="background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.3); width: 48px; height: 48px; border-radius: 12px;">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stat-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" style="color: #34d399; width: 24px; height: 24px;"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-          </div>
-          <div class="active-card-details">
-            <div class="active-card-title">
-              <span class="badge available"><span class="badge-pulse"></span>已连接</span>
-              <strong>${declaredFlag ? `${esc(declaredFlag)} ` : ""}${esc(translateCountry(activeNode.country))} 节点</strong>
-            </div>
-            <div class="active-card-value mono" style="font-size: 20px; margin-top: 2px;">
-              ${esc(activeNode.ip || activeNode.remote_host)}:${activeNode.remote_port || ""}
-            </div>
-            <div class="active-card-meta" style="margin-top: 4px;">
-              <span title="IP 情报源推测位置；节点申报国家见标题">物理位置: <strong>${locationFlag ? `${esc(locationFlag)} ` : ""}${esc(displayLocation)}</strong></span>
-              <span style="margin-left: 12px;">延时: <strong>${latencyText}</strong></span>
-              <span style="margin-left: 12px;">运营主体: <strong>${esc(activeNode.owner || activeNode.as_name || "-")}</strong></span>
-              <span style="margin-left: 12px;" title="${esc(ipTypeTitle)}">IP 类型: <strong>${esc(translateIpType(activeNode.ip_type))}</strong></span>
-            </div>
-          </div>
-        </div>
-        <button class="btn-danger" ${disconnectInFlight ? "disabled" : ""} style="height: 38px; padding: 0 16px; border-radius: 8px;" onclick="disconnectNode()">
-          <svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-          断开连接
-        </button>
-      </div>
-    `;
-  } else {
-    activeCardHtml = `
-      <div class="active-card" style="background: var(--bg-surface); border-color: var(--border-color); box-shadow: none;">
-        <div class="active-card-info">
-          <div class="stat-icon-wrapper" style="background: rgba(244, 63, 94, 0.1); border-color: rgba(244, 63, 94, 0.2); width: 48px; height: 48px; border-radius: 12px;">
-            <svg xmlns="http://www.w3.org/2000/svg" class="stat-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" style="color: var(--danger); width: 24px; height: 24px;"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>
-          </div>
-          <div class="active-card-details">
-            <div class="active-card-title" style="color: var(--text-secondary);">
-              <span class="badge unavailable" style="padding: 2px 8px;">未连接</span> 当前未连接 VPN 节点
-            </div>
-            <div class="active-card-meta" style="margin-top: 4px;">
-              在下方列表中选择一个可用备用节点并点击 “切换” 按钮开始连接。
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-  setHtmlIfChanged(activeCardContainer, activeCardHtml);
-
-  const shown = getFilteredNodes();
-  
-  if ($("total")) $("total").textContent = nodes.length; 
-  if ($("target")) $("target").textContent = state.target_valid_nodes || 3;
-  if ($("active")) $("active").textContent = activeNode ? 1 : 0; 
-  
-  const statusMessage = state.last_check_message || "";
-  const activeNodeInfo = activeNode ? `<span class="badge available" style="margin-left:8px; padding:2px 8px;">${esc(translateCountry(activeNode.country))} (${esc(activeNode.id)})</span>` : `<span class="badge unavailable" style="margin-left:8px; padding:2px 8px;">无</span>`;
-  const localProxy = state.local_proxy || `http://127.0.0.1:${state.proxy_port || 7928}`;
-  if ($("status")) { $("status").innerHTML=`<span class="status-dot"></span>HTTP 代理本地接口：${esc(localProxy)} | 活动节点：${activeNodeInfo} | 状态：${esc(statusMessage)}`; }
-  
-  // Update proxy test status card based on background checks
-  const pBadge = $("proxy_status_badge");
-  const pIpVal = $("proxy_ip_val");
-  const pLatVal = $("proxy_latency_val");
-  const pBtn = $("btn_test_proxy");
-  
-  if (state.is_connecting) {
-    pBadge.className = "badge";
-    pBadge.style.background = "rgba(245, 158, 11, 0.15)";
-    pBadge.style.color = "#f59e0b";
-    pBadge.style.borderColor = "rgba(245, 158, 11, 0.3)";
-    pBadge.innerHTML = `<span class="badge-pulse" style="background: #f59e0b;"></span>正在连接`;
-    pIpVal.textContent = state.active_node_latency || "正在连接...";
-    pLatVal.innerHTML = `<span style="color: var(--text-secondary); font-size: 12px;">${esc(state.last_check_message || "正在与 VPN 节点建立加密隧道，请稍候...")}</span>`;
-    pBtn.disabled = true;
-    pBtn.style.opacity = "0.5";
-    pBtn.style.cursor = "not-allowed";
-  } else {
-    pBtn.disabled = false;
-    pBtn.style.opacity = "";
-    pBtn.style.cursor = "";
-    pBadge.style.background = "";
-    pBadge.style.color = "";
-    pBadge.style.borderColor = "";
-    if (state.proxy_ok !== undefined) {
-      if (state.proxy_ok) {
-        pBadge.className = "badge available";
-        pBadge.textContent = "可用";
-        pIpVal.textContent = state.proxy_ip || "-";
-        const latencyClass = getLatencyClass(state.proxy_latency_ms);
-        pLatVal.innerHTML = `<span class="latency-val ${latencyClass}" style="margin-left:8px;">${state.proxy_latency_ms} ms</span>`;
-      } else {
-        pBadge.className = "badge unavailable";
-        pBadge.textContent = "不可用";
-        pIpVal.textContent = "-";
-        pLatVal.innerHTML = `<span class="latency-val latency-poor" style="margin-left:8px; font-size:11px; max-width: 450px; display: inline-block; white-space: normal; line-height: 1.4; text-align: left;" title="${esc(state.proxy_error)}">${esc(state.proxy_error || "连接失败")}</span>`;
-      }
-    } else {
-      pBadge.className = "badge not_checked";
-      pBadge.textContent = "未检测";
-      pIpVal.textContent = "-";
-      if (state.last_check_message) {
-        pLatVal.innerHTML = `<span style="color: var(--text-secondary); font-size: 12px;">${esc(state.last_check_message)}</span>`;
-      } else {
-        pLatVal.innerHTML = "";
-      }
-    }
-  }
-
-  updateFavPanelUI();
-
-  // Pagination calculation
-  const totalPages = Math.ceil(shown.length / pageSize) || 1;
-  const paginationContainer = $("pagination_container");
-  if (paginationContainer) paginationContainer.style.display = totalPages > 1 ? "flex" : "none";
-  if (currentPage > totalPages) currentPage = totalPages;
-  if (currentPage < 1) currentPage = 1;
-  
-  const startIndex = (currentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, shown.length);
-  currentPageNodes = shown.slice(startIndex, endIndex);
-
-  // Render table rows
-  let rowsHtml = "";
-  if (currentPageNodes.length === 0) {
-    rowsHtml = `<tr><td colspan="9" style="text-align: center; color: var(--text-secondary); padding: 40px 0;">未找到符合过滤条件的备选节点。</td></tr>`;
-  } else {
-    rowsHtml = currentPageNodes.map(n=>{
-      if (!n) return '';
-      const isCurrentlyActive = activeNode && n.id === activeNode.id;
-      const isPending = Boolean(state.is_connecting && state.pending_node_id === n.id);
-      const rowClass = isCurrentlyActive ? 'class="active-row"' : '';
-      
-      const badgeClass = isCurrentlyActive ? 'available' : (isPending ? 'testing' : (n.probe_status || 'not_checked'));
-      const badgeText = isCurrentlyActive ? '<span class="badge-pulse"></span>已连接' : (isPending ? '<span class="badge-pulse"></span>切换中' : translateStatus(n.probe_status));
-      const latencyText = nodeLatencyHtml(n);
-      const displayLocation = n.location || translateCountry(n.country) || "-";
-      const flag = countryFlag(n.geo_country_short || n.country_short);
-      const locationTitle = n.location
-        ? `IP 推测位置：${displayLocation}；节点申报国家：${translateCountry(n.country)}`
-        : `节点申报国家：${translateCountry(n.country)}`;
-      const ipTypeTitle = `${translateIpType(n.ip_type)} · 置信度：${translateConfidence(n.ip_type_confidence)} · 来源：${(n.ip_type_sources || []).join(" + ") || "未知"}`;
-      
-      const isTesting = testingNodeIds.has(n.id) || n.probe_status === "testing";
-      const testSpinner = `<svg style="animation: spin 1s linear infinite; width: 12px; height: 12px; display: inline-block; margin-right: 4px; vertical-align: middle;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.2" fill="none"></circle><path d="M4 12a8 8 0 018-8" stroke="currentColor" fill="none"></path></svg>`;
-      const testBtnText = isTesting ? `${testSpinner}检测中` : '检测';
-      const testBtn = `<button class="test-btn" data-node-id="${esc(n.id)}" ${isTesting ? 'disabled' : ''} onclick="testNode(this, '${esc(n.id)}', event)">${testBtnText}</button>`;
-      
-      // Connect button is disabled if probe status is "unavailable" and not already active, or if we are already connecting
-      // Connect button is disabled if probe status is "unavailable" and not already active, or if we are already connecting
-      const isUnavailable = n.probe_status === "unavailable";
-      const connectBtn = isCurrentlyActive 
-        ? `<button class="connect-btn" disabled style="background: var(--success-gradient); color: white; cursor: default; opacity: 1;">已连接</button>`
-        : `<button class="connect-btn" ${(isUnavailable || isTesting || state.is_connecting) ? 'disabled style="opacity:0.3; cursor:not-allowed;"' : ''} onclick="connectNode('${esc(n.id)}')">${isPending ? '切换中' : '切换'}</button>`;
-      
-      const favoriteIds = Array.isArray(state.favorite_node_ids) ? state.favorite_node_ids : [];
-      const isFav = favoriteIds.includes(n.id);
-      const favoriteBusy = favoriteRequestIds.has(n.id);
-      const favBtn = isFav 
-        ? `<button class="test-btn" ${favoriteBusy ? "disabled" : ""} style="color: var(--warning); border-color: rgba(245, 158, 11, 0.4); padding: 0 8px; height: 30px;" onclick="toggleFavorite('${esc(n.id)}', event)">${favoriteBusy ? "处理中" : "★ 已收藏"}</button>`
-        : `<button class="test-btn" ${favoriteBusy ? "disabled" : ""} style="color: var(--text-secondary); border-color: var(--border-color); padding: 0 8px; height: 30px;" onclick="toggleFavorite('${esc(n.id)}', event)">${favoriteBusy ? "处理中" : "☆ 收藏"}</button>`;
-
-      return `<tr ${rowClass}>
-        <td><span class="badge ${badgeClass}">${badgeText}</span></td>
-        <td class="mono" style="white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis;" title="${esc(n.ip||n.remote_host)}:${n.remote_port||""}">${esc(n.ip||n.remote_host)}:${n.remote_port||""}</td>
-        <td style="white-space: nowrap;">${latencyText}</td>
-        <td style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(locationTitle)}">${flag ? `<span aria-hidden="true">${esc(flag)}</span> ` : ""}${esc(displayLocation)}</td>
-        <td style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(n.owner||n.as_name||"-")}">${esc(n.owner||n.as_name||"-")}</td>
-        ${purityCellHtml(n)}
-        ${uptimeCellHtml(n)}
-        <td style="white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis;" title="${esc(ipTypeTitle)}">${esc(translateIpType(n.ip_type))}</td>
-        <td>
-          <div class="table-actions">
-            ${testBtn}
-            ${favBtn}
-            ${connectBtn}
-          </div>
-        </td>
-      </tr>`;
-    }).join("");
-  }
-  setHtmlIfChanged($("rows"), rowsHtml);
-
-  // Render pagination controls
-  $("page_start").textContent = shown.length > 0 ? startIndex + 1 : 0;
-  $("page_end").textContent = endIndex;
-  $("filtered_count").textContent = shown.length;
-  $("current_page_val").textContent = currentPage;
-  $("total_pages_val").textContent = totalPages;
-  
-  $("btn_first_page").disabled = currentPage === 1;
-  $("btn_prev_page").disabled = currentPage === 1;
-  $("btn_next_page").disabled = currentPage === totalPages;
-  $("btn_last_page").disabled = currentPage === totalPages;
-}
-
-// Hook up page buttons events
-$("btn_first_page").onclick = () => { currentPage = 1; render(); };
-$("btn_prev_page").onclick = () => { if (currentPage > 1) { currentPage--; render(); } };
-$("btn_next_page").onclick = () => {
-  const shown = getFilteredNodes();
-  const totalPages = Math.ceil(shown.length / pageSize) || 1;
-  if (currentPage < totalPages) { currentPage++; render(); }
-};
-$("btn_last_page").onclick = () => {
-  const shown = getFilteredNodes();
-  const totalPages = Math.ceil(shown.length / pageSize) || 1;
-  currentPage = totalPages;
-  render();
-};
-
-async function testNode(btn, id, event){
-  if (event) event.stopPropagation();
-  if (testingNodeIds.has(id)) return;
-  testingNodeIds.add(id);
-  render();
-  
-  try {
-    const response = await fetchWithTimeout("./api/test_node", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id })
-    }, 45000);
-    const result = await readJsonResponse(response, "节点检测失败");
-    if (result.ok && result.node) {
-      const idx = nodes.findIndex(n => n && n.id === id);
-      if (idx !== -1) {
-        nodes[idx] = result.node;
-      }
-    }
-  } catch (e) {
-    alert("节点检测失败: " + (e.message || "未知错误"));
-  } finally {
-    testingNodeIds.delete(id);
-    render();
-  }
-}
-
-let purityCheckingIds = new Set();
-let batchPurityRunning = false;
-let batchPurityStopRequested = false;
-
-function formatUptime(ms) {
-  const v = Number(ms);
-  if (!Number.isFinite(v) || v <= 0) return null;
-  const minutes = Math.floor(v / 60000);
-  if (minutes < 60) return `${Math.max(minutes, 1)}分钟`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours}小时`;
-  return `${Math.floor(hours / 24)}天`;
-}
-
-function uptimeCellHtml(n) {
-  const text = formatUptime(n && n.uptime_ms);
-  if (!text) {
-    return `<td><span class="badge not_checked" title="节点未上报存活时长">—</span></td>`;
-  }
-  const ms = Number(n.uptime_ms) || 0;
-  const cls = ms >= 7 * 24 * 3600 * 1000 ? "available" : (ms >= 24 * 3600 * 1000 ? "testing" : "not_checked");
-  return `<td><span class="badge ${cls}" title="节点连续在线 ${esc(text)}（VPNGate 上报），越久越稳，挑节点时同纯净度优先存活久的">${esc(text)}</span></td>`;
-}
-
-function purityCellHtml(n) {
-  if (purityCheckingIds.has(n.id)) {
-    return `<td><span class="badge testing"><span class="badge-pulse"></span>检测中</span></td>`;
-  }
-  const p = (n.purity && typeof n.purity === "object") ? n.purity : null;
-  if (!p) {
-    return `<td><span class="badge not_checked">未测</span></td>`;
-  }
-  if (p.error) {
-    const tip = p.error === "quota" ? "今日免费额度用完（100次/天），明天再测" : ("检测失败：" + p.error);
-    return `<td><span class="badge not_checked" title="${esc(tip)}">${p.error === "quota" ? "额度用完" : "测失败"}</span></td>`;
-  }
-  const score = (typeof p.score === "number") ? p.score : 0;
-  const cls = score >= 90 ? "available" : (score >= 70 ? "available" : (score >= 50 ? "testing" : "unavailable"));
-  const tip = `类型：${p.type || "未知"}；风险值：${(typeof p.risk === "number") ? p.risk : "-"}；来源：${p.source || "-"}${p.cached ? "（缓存）" : ""}`;
-  return `<td><span class="badge ${cls}" title="${esc(tip)}">${score}分${esc(p.label || "")}</span></td>`;
-}
-
-async function batchPurityCurrentPage(){
-  const btn = $("btn_batch_purity");
-  const statusEl = $("purity_status");
-  const btnHtml = btn ? btn.innerHTML : "";
-  if (batchPurityRunning) { batchPurityStopRequested = true; if (statusEl) statusEl.textContent = "正在停止…"; return; }
-  const targets = currentPageNodes.filter(n => n && !(n.purity && typeof n.purity === "object" && !n.purity.error)).map(n => n.id);
-  if (!targets.length) { alert("本页节点都已有纯净度结果（未测的才会检测）。"); return; }
-  batchPurityRunning = true; batchPurityStopRequested = false;
-  if (btn) { btn.textContent = "停止检测"; }
-  let done = 0;
-  let quotaHit = false;
-  try {
-    for (let i = 0; i < targets.length; i += 5) {
-      if (batchPurityStopRequested) break;
-      const chunk = targets.slice(i, i + 5);
-      chunk.forEach(id => purityCheckingIds.add(id));
-      render();
-      if (statusEl) statusEl.textContent = `纯净度检测中 ${done + 1}-${Math.min(done + chunk.length, targets.length)} / ${targets.length}…`;
-      const response = await fetchWithTimeout("./api/check_purity", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: chunk })
-      }, 120000);
-      const result = await readJsonResponse(response, "纯净度检测失败");
-      if (!result.ok) throw new Error(result.error || "纯净度检测失败");
-      if (result.quota_exceeded) quotaHit = true;
-      Object.entries(result.results || {}).forEach(([id, entry]) => {
-        const idx = nodes.findIndex(n => n && n.id === id);
-        if (idx !== -1) nodes[idx] = Object.assign({}, nodes[idx], { purity: entry });
-      });
-      done += chunk.length;
-      chunk.forEach(id => purityCheckingIds.delete(id));
-      if (statusEl) statusEl.textContent = `已测 ${done}/${targets.length}`;
-      render();
-      if (quotaHit) break;
-    }
-    if (statusEl) {
-      if (quotaHit) statusEl.textContent = `今日免费额度用完（100次/天），已测 ${done}/${targets.length}，结果已缓存`;
-      else statusEl.textContent = batchPurityStopRequested ? `已停止，已测 ${done}/${targets.length}` : `完成，已测 ${done}/${targets.length}`;
-    }
-  } catch (e) {
-    alert("纯净度检测失败: " + (e.message || "未知错误"));
-    if (statusEl) statusEl.textContent = `失败，已测 ${done}/${targets.length}`;
-  } finally {
-    targets.forEach(id => purityCheckingIds.delete(id));
-    batchPurityRunning = false; batchPurityStopRequested = false;
-    if (btn) btn.innerHTML = btnHtml;
-    render();
-  }
-}
-
-let batchTesting = false;
-let batchStopRequested = false;
-async function batchTestCurrentPage(){
-  const btn = $("btn_batch_test");
-  const statusEl = $("batch_test_status");
-  if (batchTesting) { batchStopRequested = true; if (statusEl) statusEl.textContent = "正在停止…"; return; }
-  const targets = currentPageNodes.filter(n => n && !n.active && n.probe_status !== "available").map(n => n.id);
-  if (!targets.length) { alert("本页没有待检测的节点（已连接或已是可用状态的不再测）。"); return; }
-  batchTesting = true; batchStopRequested = false;
-  if (btn) { btn.textContent = "停止检测"; }
-  let done = 0;
-  try {
-    for (let i = 0; i < targets.length; i += 5) {
-      if (batchStopRequested) break;
-      const chunk = targets.slice(i, i + 5);
-      chunk.forEach(id => testingNodeIds.add(id));
-      render();
-      if (statusEl) statusEl.textContent = `正在检测 ${done + 1}-${Math.min(done + chunk.length, targets.length)} / ${targets.length}…`;
-      const response = await fetchWithTimeout("./api/test_nodes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: chunk })
-      }, 120000);
-      const result = await readJsonResponse(response, "批量检测失败");
-      if (!result.ok) throw new Error(result.error || "批量检测失败");
-      (result.nodes || []).forEach(rn => {
-        const idx = nodes.findIndex(n => n && n.id === rn.id);
-        if (idx !== -1) nodes[idx] = Object.assign({}, nodes[idx], rn);
-      });
-      done += chunk.length;
-      chunk.forEach(id => testingNodeIds.delete(id));
-      if (statusEl) statusEl.textContent = `已测 ${done}/${targets.length}`;
-      render();
-    }
-    if (statusEl) statusEl.textContent = batchStopRequested ? `已停止，已测 ${done}/${targets.length}` : `完成，已测 ${done}/${targets.length}`;
-  } catch (e) {
-    alert("批量检测失败: " + (e.message || "未知错误"));
-    if (statusEl) statusEl.textContent = `失败，已测 ${done}/${targets.length}`;
-  } finally {
-    targets.forEach(id => testingNodeIds.delete(id));
-    batchTesting = false; batchStopRequested = false;
-    if (btn) btn.textContent = "批量检测本页";
-    render();
-  }
-}
-
-function populateProxyAuthForm(){
-  const u = $("proxy_auth_user");
-  if (u && state.proxy_user) u.value = state.proxy_user;
-  const a = $("proxy_auth_addr");
-  if (a) a.textContent = `http://${window.location.hostname}:7928`;
-  const s = $("proxy_auth_status");
-  if (s) s.textContent = state.proxy_auth_enabled ? "已启用认证" : "未启用认证";
-}
-
-async function saveProxyAuth(){
-  const user = ($("proxy_auth_user").value || "").trim();
-  const pass = $("proxy_auth_pass").value || "";
-  if (user.length < 3 || !/^[A-Za-z0-9_-]+$/.test(user)) { alert("代理账号需 3-32 位字母/数字/_/-"); return; }
-  if (pass.length < 8 || pass.length > 64) { alert("代理密码需 8-64 位，修改账号必须同时输入新密码"); return; }
-  if (!confirm("保存后服务将在 2 秒内重启，面板会短暂断开、需重新登录，确定吗？")) return;
-  try {
-    const response = await fetchWithTimeout("./api/proxy_auth", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user, password: pass })
-    }, 20000);
-    const result = await readJsonResponse(response, "保存代理账号失败");
-    if (result.ok) { alert(result.message || "已保存，服务正在重启"); }
-    else { alert("保存失败: " + (result.error || "未知错误")); }
-  } catch (e) {
-    alert("保存失败: " + (e.message || "未知错误"));
-  }
-}
-
-async function populateScamalyticsForm(){
-  try {
-    const response = await fetchWithTimeout("./api/scamalytics_config", {}, 10000);
-    const result = await readJsonResponse(response, "读取 Scamalytics 配置失败");
-    if (!result.ok) return;
-    const u = $("scam_user"); if (u) u.value = result.user || "";
-    const h = $("scam_host"); if (h) h.value = result.host || "";
-    const k = $("scam_key");
-    if (k) { k.value = ""; k.placeholder = result.configured ? ("已配置 " + (result.key_masked || "") + "，留空不修改") : "粘贴欢迎邮件里的 key"; }
-    const s = $("scam_status");
-    if (s) s.textContent = result.configured
-      ? ("已启用（来源：" + (result.source === "panel" ? "面板保存" : "环境变量") + "），今日已用 " + result.today_used + " / " + result.daily_limit + " 次（本地上限）")
-      : "未配置，当前使用 proxycheck.io 兜底数据源";
-  } catch (e) { /* 读取失败不影响网关弹窗其它功能 */ }
-}
-
-async function saveScamalyticsConfig(){
-  const user = ($("scam_user").value || "").trim();
-  const key = ($("scam_key").value || "").trim();
-  const host = ($("scam_host").value || "").trim();
-  if (!user) { alert("请填 API 用户名（欢迎邮件里的 user）"); return; }
-  try {
-    const response = await fetchWithTimeout("./api/scamalytics_config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user, key, host })
-    }, 20000);
-    const result = await readJsonResponse(response, "保存 Scamalytics 配置失败");
-    if (result.ok) { alert(result.message || "已保存"); populateScamalyticsForm(); }
-    else { alert("保存失败: " + (result.error || "未知错误")); }
-  } catch (e) {
-    alert("保存失败: " + (e.message || "未知错误"));
-  }
-}
-
-async function clearScamalyticsConfig(){
-  if (!confirm("清除面板保存的 Scamalytics 配置？清除后回退到环境变量，没配环境变量就用兜底数据源。")) return;
-  try {
-    const response = await fetchWithTimeout("./api/scamalytics_config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clear: true })
-    }, 20000);
-    const result = await readJsonResponse(response, "清除 Scamalytics 配置失败");
-    if (result.ok) { alert(result.message || "已清除"); populateScamalyticsForm(); }
-    else { alert("清除失败: " + (result.error || "未知错误")); }
-  } catch (e) {
-    alert("清除失败: " + (e.message || "未知错误"));
-  }
-}
-
-async function toggleFavorite(id, event) {
-  if (event) event.stopPropagation();
-  if (favoriteRequestIds.has(id)) return;
-  favoriteRequestIds.add(id);
-  render();
-  try {
-    const response = await fetchWithTimeout("./api/toggle_favorite", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id })
-    }, 20000);
-    const result = await readJsonResponse(response, "切换收藏失败");
-    if (result.ok) {
-      state.favorite_node_ids = Array.isArray(result.favorite_node_ids) ? result.favorite_node_ids : [];
-      render();
-    }
-  } catch (e) {
-    console.error("切换收藏失败", e);
-    alert("切换收藏失败: " + (e.message || "未知错误"));
-  } finally {
-    favoriteRequestIds.delete(id);
-    render();
-  }
-}
-
-let pollInterval = null;
-let refreshPollInterval = null;
-let refreshPollInFlight = false;
-let connectionPollInFlight = false;
-let nodesRequestPromise = null;
-
-async function fetchNodesSnapshot() {
-  if (nodesRequestPromise) return nodesRequestPromise;
-  const request = (async () => {
-    const response = await fetchWithTimeout("./api/nodes", { cache: "no-store" }, 20000);
-    if (!response.ok) throw new Error(`节点状态请求失败 (${response.status})`);
-    return response.json();
-  })();
-  nodesRequestPromise = request;
-  try {
-    return await request;
-  } finally {
-    if (nodesRequestPromise === request) nodesRequestPromise = null;
-  }
-}
-
-function applyNodesSnapshot(data) {
-  const nextNodes = Array.isArray(data && data.nodes) ? data.nodes : [];
-  const nextState = data && data.state ? data.state : {};
-  const signature = JSON.stringify([nextNodes, nextState]);
-  if (signature === lastNodesSnapshotSignature) return false;
-
-  lastNodesSnapshotSignature = signature;
-  nodes = nextNodes;
-  state = nextState;
-  stableSortNodes();
-  updateCountryFilter();
-  render();
-  return true;
-}
-
-function refreshButtonBusy(message = "正在后台更新...") {
-  const btn = $("refresh");
-  if (!btn) return;
-  btn.disabled = true;
-  btn.innerHTML = `<svg style="animation: spin 1s linear infinite; width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.5" /></svg>${esc(message)}`;
-}
-
-function refreshButtonIdle() {
-  const btn = $("refresh");
-  if (!btn) return;
-  btn.disabled = false;
-  btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 1121.21 8H18.5" /></svg>更新节点`;
-}
-
-function startRefreshPolling() {
-  if (refreshPollInterval) clearInterval(refreshPollInterval);
-  refreshButtonBusy("正在检测节点...");
-  refreshPollInterval = setInterval(async () => {
-    if (refreshPollInFlight || !isPageVisible()) return;
-    refreshPollInFlight = true;
-    try {
-      const data = await fetchNodesSnapshot();
-      applyNodesSnapshot(data);
-
-      if (!state.maintenance_running) {
-        clearInterval(refreshPollInterval);
-        refreshPollInterval = null;
-        refreshButtonIdle();
-      }
-    } catch (pe) {
-      clearInterval(refreshPollInterval);
-      refreshPollInterval = null;
-      refreshButtonIdle();
-    } finally {
-      refreshPollInFlight = false;
-    }
-  }, 1000);
-}
-
-function startConnectionPolling() {
-  if (pollInterval) clearInterval(pollInterval);
-  pollInterval = setInterval(async () => {
-    if (connectionPollInFlight || !isPageVisible()) return;
-    connectionPollInFlight = true;
-    try {
-      const data = await fetchNodesSnapshot();
-      applyNodesSnapshot(data);
-      
-      if (!state.is_connecting && !state.maintenance_running) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-        try {
-          await fetchWithTimeout("./api/test_proxy", { method: "POST" }, 45000);
-        } catch(pe){}
-        load();
-      }
-    } catch(pe) {
-      clearInterval(pollInterval);
-      pollInterval = null;
-      load();
-    } finally {
-      connectionPollInFlight = false;
-    }
-  }, 1000);
-}
-
-async function connectNode(id){
-  state.is_connecting = true;
-  state.pending_node_id = id;
-  state.active_node_latency = "正在连接";
-  state.last_check_message = "正在发送连接请求...";
-  render();
-  
-  try {
-    const request = fetchWithTimeout("./api/connect",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({id})
-    }, 180000);
-    startConnectionPolling();
-    const r = await request;
-    const result = await readJsonResponse(r, "连接请求失败");
-    if (!result.ok) {
-      if (!result.cancelled) {
-        alert("连接失败: " + (result.error || "未知错误"));
-      }
-      if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-      }
-      state.is_connecting = false;
-      state.pending_node_id = "";
-      await load();
+async function exitAction(act, exitId, btn){
+  const e = findExit(exitId);
+  if(!e) return;
+  try{
+    if(act === "copyProxy"){ copyText(proxyAddr(e), "出口 " + exitId + " 代理地址已复制 ✅"); return; }
+    if(act === "copyImport"){ copyText(importLine(e), "出口 " + exitId + " 导入行已复制 ✅"); return; }
+    if(act === "pick"){ openPicker(exitId); return; }
+    if(act === "country"){ openCountry(exitId); return; }
+    if(act === "auth"){ openAuth(exitId); return; }
+    if(act === "sameBest"){
+      const cc = String(e.country || (e.policy && e.policy.country) || "").toUpperCase();
+      if(!cc){ toast("出口 " + exitId + " 还没有国家信息，先换国家或挑 IP"); return; }
+      const bound = boundNodeIds(e.id);
+      const cands = POOL.filter(n =>
+        String(n.country || "").toUpperCase() === cc &&
+        n.id !== e.node_id && !bound.has(n.id) &&
+        (!e.node_ip || n.ip !== e.node_ip))
+        .sort((a,b) => (b.score ?? -1) - (a.score ?? -1));
+      if(!cands.length){ toast(ccName(cc) + "池内没有其他可用候选，暂时换不了"); return; }
+      const best = cands[0];
+      if(typeof e.purity === "number" && e.purity >= 0 && (best.score ?? -1) <= e.purity &&
+         !confirm("同国最优候选纯净度 " + (best.score ?? "未测") + "，不比当前 " + e.purity + " 高，还要换吗？"))
+        return;
+      await doSwitch(exitId, best.id, btn);
       return;
     }
-  } catch(e) {
-    alert("连接请求错误: " + (e.message || "未知错误"));
-    if (pollInterval) {
-      clearInterval(pollInterval);
-      pollInterval = null;
+    if(act === "check"){
+      await busy(btn, "检测中…", async () => {
+        const d = await api("./api/exits/check", {body:{exit:Number(exitId)}, timeout:60000});
+        toast("出口 " + exitId + " 检测：" + checkSummary(d.result));
+        await loadExits(true);
+      });
+      return;
     }
-    state.is_connecting = false;
-    state.pending_node_id = "";
-    try {
-      await load();
-    } catch (loadError) {
-      render();
+    if(act === "fav"){
+      if(!e.node_id){ toast("出口 " + exitId + " 当前没有节点，收藏不了"); return; }
+      await busy(btn, "…", async () => {
+        const d = await api("./api/toggle_favorite", {body:{id:e.node_id}});
+        if(Array.isArray(d.favorite_node_ids)) FAVS = new Set(d.favorite_node_ids);
+        else FAVS.has(e.node_id) ? FAVS.delete(e.node_id) : FAVS.add(e.node_id);
+        toast(FAVS.has(e.node_id) ? "已收藏当前节点 ⭐" : "已取消收藏");
+        renderExits(); renderPool();
+      });
+      return;
     }
+    if(act === "start" || act === "stop"){
+      if(act === "stop" && !confirm("停止出口 " + exitId + "？该口代理将不可用，直到再次启动。")) return;
+      await busy(btn, act === "start" ? "启动中…" : "停止中…", async () => {
+        await api("./api/exits/" + act, {body:{exit:Number(exitId)}, timeout:90000});
+        toast("出口 " + exitId + (act === "start" ? " 已启动 ✅" : " 已停止"));
+        await loadExits(true);
+      });
+      return;
+    }
+  }catch(err){
+    toast("操作失败：" + err.message);
+    loadExits(true);
   }
 }
-
-async function disconnectNode(){
-  if (disconnectInFlight) return;
-  if (!confirm("确定要断开当前的 VPN 连接吗？")) return;
-  disconnectInFlight = true;
-  render();
-  try {
-    const response = await fetchWithTimeout("./api/disconnect", { method: "POST" }, 60000);
-    const result = await readJsonResponse(response, "断开连接失败");
-    if (result.ok) {
-      try {
-        await fetchWithTimeout("./api/test_proxy", { method: "POST" }, 45000);
-      } catch(pe){}
-      load();
-    } else {
-      alert("断开连接失败: " + (result.error || "未知错误"));
-    }
-  } catch (e) {
-    alert("请求断开连接失败: " + (e.message || "未知错误"));
-  } finally {
-    disconnectInFlight = false;
-    render();
+function checkSummary(r){
+  if(!r || typeof r !== "object") return "无结果返回";
+  const bits = [];
+  const ok = r.ok != null ? r.ok : (r.success != null ? r.success : null);
+  if(ok != null) bits.push(ok ? "通 ✅" : "不通 ❌");
+  if(r.exit_ip) bits.push("出口 " + r.exit_ip);
+  if(r.country) bits.push(ccName(String(r.country).toUpperCase()));
+  if(typeof r.latency_ms === "number") bits.push(Math.round(r.latency_ms) + "ms");
+  if(typeof r.purity === "number" && r.purity >= 0) bits.push("纯净度 " + r.purity);
+  if(r.error) bits.push(String(r.error));
+  if(r.message && !bits.length) bits.push(String(r.message));
+  if(!bits.length){
+    const s = JSON.stringify(r);
+    bits.push(s.length > 140 ? s.slice(0,140) + "…" : s);
   }
+  return bits.join(" · ");
 }
-
-
-
-
-
-async function load(){
-  const d = await fetchNodesSnapshot();
-  applyNodesSnapshot(d);
-
-  if (state.maintenance_running) {
-    startRefreshPolling();
-  } else if (state.is_connecting) {
-    startConnectionPolling();
-  }
-}
-$("country_filter_button").onclick = event => {
-  event.stopPropagation();
-  const isOpen = $("country_filter_button").getAttribute("aria-expanded") === "true";
-  setCountryFilterOpen(!isOpen);
-};
-$("country_filter_panel").onclick = event => event.stopPropagation();
-document.addEventListener("click", () => setCountryFilterOpen(false));
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") {
-    const wasOpen = $("country_filter_button").getAttribute("aria-expanded") === "true";
-    setCountryFilterOpen(false);
-    if (wasOpen) $("country_filter_button").focus();
-  }
-});
-$("ip_type_filter").onchange=()=>{ currentPage = 1; render(); };
-$("status_filter").onchange=()=>{ currentPage = 1; render(); };
-
-$("refresh").onclick=async()=>{
-  refreshButtonBusy("正在启动更新...");
+async function onModeChange(sel){
+  const exitId = sel.dataset.mode, e = findExit(exitId), v = sel.value;
+  if(!e) return;
+  const p = e.policy || {};
+  sel.disabled = true;
   try{
-    const response = await fetchWithTimeout("./api/refresh_nodes",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({
-        discovery_countries: Array.from(selectedDiscoveryCountries).sort()
-      })
-    }, 25000);
-    const result = await readJsonResponse(response, "节点更新启动失败");
-    if (!response.ok || !result.ok) {
-      throw new Error(result.error || "节点更新启动失败");
+    if(v === "fav"){
+      toast("后端出口策略暂不支持「仅用收藏」，已为你打开节点池的收藏筛选，挑好后切到该出口即可");
+      gotoPage("pool");
+      $("fStatus").value = "fav"; poolPage = 1; renderPool();
+      renderExits();
+      return;
     }
-    state.discovery_countries = Array.isArray(result.discovery_countries)
-      ? result.discovery_countries
-      : Array.from(selectedDiscoveryCountries);
-    discoveryCountriesDirty = false;
-    await load();
-    startRefreshPolling();
-  }
-  catch(e){
-    refreshButtonIdle();
-    alert("更新节点失败: " + (e.message || "未知错误"));
-  }
-};
-$("btn_test_proxy").onclick = async () => {
-  const btn = $("btn_test_proxy");
-  const badge = $("proxy_status_badge");
-  const ipVal = $("proxy_ip_val");
-  const latVal = $("proxy_latency_val");
-  
-  btn.disabled = true;
-  btn.innerHTML = `<span class="badge-pulse"></span>测试中...`;
-  badge.className = "badge not_checked";
-  badge.textContent = "检测中...";
-  ipVal.textContent = "-";
-  latVal.textContent = "";
-  
-  try {
-    const response = await fetchWithTimeout("./api/test_proxy", { method: "POST" }, 45000);
-    const result = await readJsonResponse(response, "代理检测失败");
-    if (result.ok) {
-      badge.className = "badge available";
-      badge.textContent = "可用";
-      ipVal.textContent = result.ip || "-";
-      
-      const latencyClass = getLatencyClass(result.latency_ms);
-      latVal.innerHTML = `<span class="latency-val ${latencyClass}" style="margin-left:8px;">${result.latency_ms} ms</span>`;
-    } else {
-      badge.className = "badge unavailable";
-      badge.textContent = "不可用";
-      ipVal.textContent = "-";
-      latVal.innerHTML = `<span class="latency-val latency-poor" style="margin-left:8px; font-size:11px;" title="${esc(result.error)}">连接失败</span>`;
-    }
-  } catch (e) {
-    badge.className = "badge unavailable";
-    badge.textContent = "网络错误";
-    ipVal.textContent = "-";
-    latVal.innerHTML = `<span class="latency-val latency-poor" style="margin-left:8px; font-size:11px;">请求出错</span>`;
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" style="width:16px; height:16px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg> 测试代理`;
-  }
-};
-
-// Admin dropdown toggle & GitHub dropdown toggle
-const adminBtn = $("admin_btn");
-const adminDropdown = $("admin_dropdown");
-const githubBtn = $("github_btn");
-const githubDropdown = $("github_dropdown");
-
-async function checkForUpdate(event) {
-  if (event) event.stopPropagation();
-  const button = $("check_update_btn");
-  const statusBox = $("update_check_status");
-  const releaseLink = $("latest_release_link");
-  if (!button || !statusBox) return;
-
-  button.disabled = true;
-  statusBox.className = "update-check-status";
-  statusBox.textContent = "正在连接 GitHub 检查最新正式版...";
-  try {
-    const response = await fetchWithTimeout("./api/check_update", { cache: "no-store" }, 25000);
-    const result = await readJsonResponse(response, "更新检查失败");
-    if (!response.ok || !result.ok) {
-      throw new Error(result.error || "更新检查失败");
-    }
-    if (releaseLink && result.release_url) releaseLink.href = result.release_url;
-    if (result.update_available) {
-      statusBox.className = "update-check-status available";
-      if (result.deployment_mode === "docker") {
-        statusBox.textContent = `发现正式版 ${result.latest_tag}。请在 VPS 执行：${result.update_command}`;
-      } else {
-        statusBox.textContent = `发现正式版 ${result.latest_tag}。请执行：${result.update_command}`;
-      }
-    } else {
-      statusBox.className = "update-check-status current";
-      statusBox.textContent = `当前 ${result.current_version_label} 已是最新正式版。`;
-    }
-  } catch (error) {
-    statusBox.className = "update-check-status error";
-    statusBox.textContent = error.message || "无法连接 GitHub，请稍后重试。";
-  } finally {
-    button.disabled = false;
-  }
-}
-
-if (adminBtn && adminDropdown) {
-  adminBtn.onclick = (e) => {
-    e.stopPropagation();
-    const isShow = adminDropdown.style.display === "block";
-    adminDropdown.style.display = isShow ? "none" : "block";
-    adminBtn.setAttribute("aria-expanded", isShow ? "false" : "true");
-    if (githubDropdown) {
-      githubDropdown.style.display = "none";
-      if (githubBtn) githubBtn.setAttribute("aria-expanded", "false");
-    }
-  };
-}
-
-if (githubBtn && githubDropdown) {
-  githubBtn.onclick = (e) => {
-    e.stopPropagation();
-    const isShow = githubDropdown.style.display === "block";
-    githubDropdown.style.display = isShow ? "none" : "block";
-    githubBtn.setAttribute("aria-expanded", isShow ? "false" : "true");
-    if (adminDropdown) {
-      adminDropdown.style.display = "none";
-      if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
-    }
-  };
-  githubDropdown.onclick = event => event.stopPropagation();
-}
-
-document.addEventListener("click", () => {
-  if (adminDropdown) adminDropdown.style.display = "none";
-  if (githubDropdown) githubDropdown.style.display = "none";
-  if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
-  if (githubBtn) githubBtn.setAttribute("aria-expanded", "false");
-});
-
-document.addEventListener("keydown", event => {
-  if (event.key !== "Escape") return;
-  const githubWasOpen = githubBtn && githubBtn.getAttribute("aria-expanded") === "true";
-  const adminWasOpen = adminBtn && adminBtn.getAttribute("aria-expanded") === "true";
-  if (adminDropdown) adminDropdown.style.display = "none";
-  if (githubDropdown) githubDropdown.style.display = "none";
-  if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
-  if (githubBtn) githubBtn.setAttribute("aria-expanded", "false");
-  if (githubWasOpen && githubBtn) githubBtn.focus();
-  else if (adminWasOpen && adminBtn) adminBtn.focus();
-});
-
-let showFavoritesOnly = false;
-
-function toggleFavoritesView() {
-  showFavoritesOnly = !showFavoritesOnly;
-  currentPage = 1;
-  render();
-}
-
-function updateFavPanelUI() {
-  const panel = $("favorites_panel");
-  if (!panel) return;
-  panel.style.display = showFavoritesOnly ? "block" : "none";
-  
-  const btn = $("btn_favorites");
-  if (btn) {
-    if (showFavoritesOnly) {
-      btn.classList.add("active");
-    } else {
-      btn.classList.remove("active");
-    }
-  }
-
-  if (showFavoritesOnly && state) {
-    const favRoutingBtn = $("btn_toggle_fav_routing");
-    if (favRoutingBtn) {
-      if (state.routing_mode === "favorites") {
-        favRoutingBtn.textContent = "禁用仅用收藏出站";
-        favRoutingBtn.style.background = "var(--danger-gradient)";
-        favRoutingBtn.style.borderColor = "transparent";
-        favRoutingBtn.style.color = "#ffffff";
-        favRoutingBtn.style.boxShadow = "0 0 12px rgba(244, 63, 94, 0.3)";
-      } else {
-        favRoutingBtn.textContent = "启用仅用收藏出站";
-        favRoutingBtn.style.background = "rgba(255,255,255,0.03)";
-        favRoutingBtn.style.borderColor = "var(--border-color)";
-        favRoutingBtn.style.color = "var(--text-primary)";
-        favRoutingBtn.style.boxShadow = "none";
+    if(v === "auto"){
+      await api("./api/exits/set_mode", {body:{exit:Number(exitId), mode:"auto"}});
+      toast("出口 " + exitId + " 已设为自动选线" +
+        (p.country ? "（仍锁定 " + ccName(String(p.country).toUpperCase()) + "，换国家可改）" : ""));
+    }else if(v === "fixed"){
+      if(!e.node_id){ toast("出口 " + exitId + " 还没有节点，先挑 IP"); renderExits(); return; }
+      await api("./api/exits/set_fixed", {body:{exit:Number(exitId), node_id:e.node_id}, timeout:90000});
+      toast("出口 " + exitId + " 已设为固定 IP，掉线只重连当前节点");
+    }else if(v === "region"){
+      if(p.country){
+        await api("./api/exits/set_mode", {body:{exit:Number(exitId), mode:"auto"}});
+        toast("出口 " + exitId + " 已固定地区：" + ccName(String(p.country).toUpperCase()));
+      }else{
+        openCountry(exitId);
+        renderExits();
+        return;
       }
     }
+    await loadExits(true);
+  }catch(err){
+    toast("切换模式失败：" + err.message);
+    renderExits();
+  }finally{ sel.disabled = false; }
+}
+async function onIpTypeChange(sel){
+  const exitId = sel.dataset.iptype, e = findExit(exitId);
+  if(!e) return;
+  const p = e.policy || {};
+  const cc = String(p.country || e.country || "").toUpperCase();
+  if(!cc){
+    toast("出口 " + exitId + " 还没锁定国家，先「换国家」再设 IP 类型");
+    renderExits(); return;
   }
+  sel.disabled = true;
+  try{
+    const d = await api("./api/exits/set_policy",
+      {body:{exit:Number(exitId), country:cc, ip_type:sel.value}, timeout:90000});
+    toast(d.message || ("出口 " + exitId + " IP 类型已更新"));
+    await loadExits(true);
+  }catch(err){
+    toast("设置 IP 类型失败：" + err.message);
+    renderExits();
+  }finally{ sel.disabled = false; }
 }
 
-async function toggleFavRouting() {
-  if (!state) return;
-  const newMode = state.routing_mode === "favorites" ? "auto" : "favorites";
-  
-  state.routing_mode = newMode;
-  updateFavPanelUI();
-  
-  try {
-    const res = await fetchWithTimeout("./api/update_routing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        routing_mode: newMode,
-        force_country: state.force_country || "",
-        routing_ip_type: state.routing_ip_type || "all"
-      })
-    }, 25000);
-    const data = await readJsonResponse(res, "更新出站路由设置失败");
-    if (res.ok && data.ok) {
-      load();
-    } else {
-      alert("更新出站路由设置失败: " + (data.error || "未知错误"));
-      load();
-    }
-  } catch (err) {
-    alert("连接服务器失败，请稍后重试");
-    load();
-  }
-}
-
-function selectOptionCard(groupName, value) {
-  if (groupName === 'routing_mode') {
-    const input = $("net_routing_mode");
-    if (input) input.value = value;
-    
-    const cards = document.querySelectorAll("#routing_mode_group .option-card");
-    cards.forEach(card => {
-      const selected = card.getAttribute("data-value") === value;
-      card.setAttribute("aria-pressed", selected ? "true" : "false");
-      if (selected) {
-        card.classList.add("active");
-      } else {
-        card.classList.remove("active");
-      }
-    });
-    
-    handleRoutingModeChange(value);
-  } else if (groupName === 'proxy_mode') {
-    const input = $("net_proxy_mode");
-    if (input) input.value = value;
-
-    const cards = document.querySelectorAll("#proxy_mode_group .option-card");
-    cards.forEach(card => {
-      const selected = card.getAttribute("data-value") === value;
-      card.setAttribute("aria-pressed", selected ? "true" : "false");
-      if (selected) {
-        card.classList.add("active");
-      } else {
-        card.classList.remove("active");
-      }
-    });
-  } else if (groupName === 'routing_ip_type') {
-    const input = $("net_routing_ip_type");
-    if (input) input.value = value;
-    
-    const cards = document.querySelectorAll("#routing_ip_type_group .option-card");
-    cards.forEach(card => {
-      const selected = card.getAttribute("data-value") === value;
-      card.setAttribute("aria-pressed", selected ? "true" : "false");
-      if (selected) {
-        card.classList.add("active");
-      } else {
-        card.classList.remove("active");
-      }
-    });
-  }
-}
-
-function setRoutingMode(value) {
-  selectOptionCard('routing_mode', value);
-}
-
-function setRoutingIpType(value) {
-  selectOptionCard('routing_ip_type', value);
-}
-
-function setProxyMode(value) {
-  selectOptionCard('proxy_mode', value);
-}
-
-function handleRoutingModeChange(mode) {
-  const countryGroup = $("net_force_country_group");
-  const warningDiv = $("net_routing_warning");
-  
-  if (mode === "fixed_region") {
-    countryGroup.style.display = "block";
-    warningDiv.style.color = "var(--warning)";
-    warningDiv.style.background = "rgba(245, 158, 11, 0.1)";
-    warningDiv.style.border = "1px solid rgba(245, 158, 11, 0.2)";
-    warningDiv.innerHTML = `⚠️ <strong>固定地区</strong>：限制仅连接选定国家的节点，且后台仅并发测速该国家的节点。如果该国的所有可用节点都失效，会造成代理中断且<strong>绝不自动切换到其他国家</strong>的节点。`;
-  } else if (mode === "favorites") {
-    countryGroup.style.display = "none";
-    warningDiv.style.color = "var(--warning)";
-    warningDiv.style.background = "rgba(245, 158, 11, 0.1)";
-    warningDiv.style.border = "1px solid rgba(245, 158, 11, 0.2)";
-    warningDiv.innerHTML = `⚠️ <strong>仅用收藏</strong>：只连接和切换您收藏的节点。如果所有收藏的节点均失效，系统不会自动切换到未收藏的节点。请确保收藏列表中有足够多且可用的节点。`;
-  } else if (mode === "fixed_ip") {
-    countryGroup.style.display = "none";
-    warningDiv.style.color = "var(--warning)";
-    warningDiv.style.background = "rgba(245, 158, 11, 0.1)";
-    warningDiv.style.border = "1px solid rgba(245, 158, 11, 0.2)";
-    warningDiv.innerHTML = `⚠️ <strong>固定IP</strong>：锁定当前连接的节点。不管该节点是否失效，系统都绝不自动切换至其他IP；如果节点由于网络故障失效，会造成代理中断（但如果OpenVPN连接意外退出，脚本将尝试为您在后台重新拉起连接同一IP）。<br><strong>提示</strong>：您可以在主页节点列表中直接点击“连接”按钮来选择并锁定不同的IP节点。`;
-  } else {
-    countryGroup.style.display = "none";
-    warningDiv.style.color = "var(--text-secondary)";
-    warningDiv.style.background = "rgba(255, 255, 255, 0.02)";
-    warningDiv.style.border = "1px solid rgba(255, 255, 255, 0.05)";
-    warningDiv.innerHTML = `ℹ️ <strong>自动配置</strong>：全自动测试并选择最佳IP。在使用过程中，如果当前连接节点没有失效，将不再更换IP；如果当前节点失效，系统将立刻秒级自动漂移到其他最快的可用节点。`;
-  }
-}
-
-function populateRoutingCountries() {
-  const select = $("net_force_country");
-  if (!select) return;
-  const countMap = {};
-  nodes.forEach(n => {
-    const code = String(n.country_short || "").trim().toUpperCase();
-    const c = translateCountry(n.country);
-    if (/^[A-Z]{2}$/.test(code) && c) {
-      const current = countMap[code] || {name: c, count: 0};
-      current.count += 1;
-      countMap[code] = current;
-    }
+/* ============ 节点池 ============ */
+function renderCountryOptions(){
+  const counts = {};
+  NODES.forEach(n => { const c = nCC(n); if(c) counts[c] = (counts[c]||0)+1; });
+  POOL.forEach(n => { const c = String(n.country || "").toUpperCase();
+    if(c && !(c in counts)) counts[c] = 0; });
+  const opts = Object.keys(counts).sort()
+    .map(c => '<option value="' + esc(c) + '">' + esc(c) + " " + esc(ccName(c)) +
+      (counts[c] ? "（" + counts[c] + "）" : "") + '</option>').join("");
+  [["fCountry","全部国家"],["pCountry","全部国家"]].forEach(([id,label]) => {
+    const sel = $(id), cur = sel.value;
+    sel.innerHTML = '<option value="">' + label + '</option>' + opts;
+    sel.value = cur;
   });
-  
-  const countries = Object.keys(countMap).sort((a, b) => countMap[a].name.localeCompare(countMap[b].name, "zh-CN"));
-  let html = '<option value="">请选择要锁定的国家...</option>';
-  countries.forEach(code => {
-    html += `<option value="${esc(code)}">${esc(countryFlag(code))} ${esc(countMap[code].name)} (${countMap[code].count}个节点)</option>`;
+  const fc = $("sForceCountry"), curFc = fc.value;
+  fc.innerHTML = '<option value="">不限</option>' + opts;
+  fc.value = curFc || String(STATE.force_country || "").toUpperCase();
+}
+function filteredNodes(){
+  const c = $("fCountry").value, t = $("fType").value,
+        s = $("fStatus").value, sort = $("fSort").value,
+        q = $("fQ").value.trim().toLowerCase();
+  let rows = NODES.filter(n => {
+    if(c && nCC(n) !== c) return false;
+    if(t && nType(n) !== t) return false;
+    if(s === "fav" && !FAVS.has(n.id)) return false;
+    if(s && s !== "fav" && nStatus(n) !== s) return false;
+    if(q && !(nIp(n) + " " + nOwner(n) + " " + (n.id || "") + " " + (n.host_name || ""))
+        .toLowerCase().includes(q)) return false;
+    return true;
   });
-  select.innerHTML = html;
-  
-  if (state) {
-    const saved = String(state.force_country || "").trim();
-    if (/^[A-Za-z]{2}$/.test(saved)) {
-      select.value = saved.toUpperCase();
-    } else {
-      const legacy = countries.find(code => countMap[code].name === translateCountry(saved));
-      select.value = legacy || "";
+  rows.sort((a,b) => {
+    if(sort === "lat"){
+      const la = nLat(a), lb = nLat(b);
+      return (la == null ? 1e9 : la) - (lb == null ? 1e9 : lb);
     }
-  }
-}
-
-function openCredentialsModal() {
-  $("credentials_error").style.display = "none";
-  $("credentials_success").style.display = "none";
-  $("credentials_form").reset();
-  if (state) {
-    $("cred_username").value = state.username || "";
-    $("cred_password").value = "";
-    $("cred_port").value = state.port || 8787;
-    $("cred_suffix").value = state.secret_path || "";
-  }
-  showModal("credentials_modal", "#cred_username");
-  $("admin_dropdown").style.display = "none";
-}
-
-function closeCredentialsModal() {
-  hideModal("credentials_modal");
-}
-
-async function saveCredentials(e) {
-  e.preventDefault();
-  const errorDivEl = $("credentials_error");
-  const successDiv = $("credentials_success");
-  const submitBtn = $("credentials_submit_btn");
-  
-  errorDivEl.style.display = "none";
-  successDiv.style.display = "none";
-  
-  const username = $("cred_username").value.trim();
-  const password = $("cred_password").value;
-  const port = parseInt($("cred_port").value);
-  const suffix = $("cred_suffix").value.trim();
-  
-  if (!username || (!password && !(state && state.password_set))) {
-    errorDivEl.textContent = "用户名不能为空；首次设置时密码不能为空";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  if (isNaN(port) || port < 1 || port > 65535) {
-    errorDivEl.textContent = "网页管理端口范围必须在 1 至 65535 之间";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  if (!/^[A-Za-z0-9]+$/.test(suffix)) {
-    errorDivEl.textContent = "登录安全后缀仅能由英文字母和数字组成";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  if (state && port === state.proxy_port) {
-    errorDivEl.textContent = "网页管理端口不能与代理出站端口相同";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  submitBtn.disabled = true;
-  submitBtn.textContent = "正在保存...";
-  
-  try {
-    const res = await fetchWithTimeout("./api/update_credentials", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: username,
-        password: password,
-        port: port,
-        secret_path: suffix
-      })
-    }, 25000);
-    const data = await readJsonResponse(res, "保存网页安全设置失败");
-    if (res.ok && data.ok) {
-      if (data.restart_needed) {
-        successDiv.textContent = "保存成功！网页管理端口或路径已变更，页面将在 4 秒内自动跳转...";
-        successDiv.style.display = "block";
-        
-        const inputs = $("credentials_form").querySelectorAll("input, button");
-        inputs.forEach(el => el.disabled = true);
-        
-        setTimeout(() => {
-          const protocol = window.location.protocol;
-          const host = formatUrlHost(window.location.hostname);
-          window.location.href = `${protocol}//${host}:${port}/${suffix}/`;
-        }, 4000);
-      } else {
-        successDiv.textContent = data.reauth_required ? "账号密码保存成功，请重新登录..." : "账号密码保存成功，已即时生效！";
-        successDiv.style.display = "block";
-        setTimeout(() => {
-          if (data.reauth_required) {
-            window.location.reload();
-          } else {
-            closeCredentialsModal();
-            load();
-          }
-        }, 1500);
-      }
-    } else {
-      errorDivEl.textContent = data.error || "保存失败，请检查输入";
-      errorDivEl.style.display = "block";
-      submitBtn.disabled = false;
-      submitBtn.textContent = "保存修改";
-    }
-  } catch (err) {
-    errorDivEl.textContent = "连接服务器失败，请稍后重试";
-    errorDivEl.style.display = "block";
-    submitBtn.disabled = false;
-    submitBtn.textContent = "保存修改";
-  }
-}
-
-function openNetworkModal() {
-  $("network_error").style.display = "none";
-  $("network_success").style.display = "none";
-  $("network_form").reset();
-  
-  if (state) {
-    $("net_proxy_port").value = state.proxy_port || 7928;
-    $("net_probe_concurrency").value = state.probe_concurrency || 3;
-    $("net_proxy_user").value = state.proxy_user || "";
-    $("net_proxy_pass").value = "";
-    selectOptionCard('proxy_mode', state.proxy_mode || "both");
-    const mode = state.routing_mode || "auto";
-    const ipType = state.routing_ip_type || "all";
-    
-    selectOptionCard('routing_mode', mode);
-    selectOptionCard('routing_ip_type', ipType);
-  }
-  
-  populateRoutingCountries();
-  showModal("network_modal", "#net_proxy_port");
-  $("admin_dropdown").style.display = "none";
-}
-
-function closeNetworkModal() {
-  hideModal("network_modal");
-}
-
-async function saveNetwork(e) {
-  e.preventDefault();
-  const errorDivEl = $("network_error");
-  const successDiv = $("network_success");
-  const submitBtn = $("network_submit_btn");
-  
-  errorDivEl.style.display = "none";
-  successDiv.style.display = "none";
-  
-  const proxyPort = parseInt($("net_proxy_port").value);
-  const probeConcurrency = parseInt($("net_probe_concurrency").value);
-  const proxyUser = ($("net_proxy_user").value || "").trim();
-  const proxyPass = $("net_proxy_pass").value || "";
-  const proxyMode = $("net_proxy_mode").value || "both";
-  const routingMode = $("net_routing_mode").value;
-  const forceCountry = $("net_force_country").value;
-  const routingIpType = $("net_routing_ip_type").value;
-  
-  if (isNaN(proxyPort) || proxyPort < 1024 || proxyPort > 65535) {
-    errorDivEl.textContent = "代理出站端口范围必须在 1024 至 65535 之间";
-    errorDivEl.style.display = "block";
-    return;
-  }
-
-  if (isNaN(probeConcurrency) || probeConcurrency < 1 || probeConcurrency > 10) {
-    errorDivEl.textContent = "节点探测并发数必须在 1 至 10 之间";
-    errorDivEl.style.display = "block";
-    return;
-  }
-
-  if (state && proxyPort === state.port) {
-    errorDivEl.textContent = "代理出站端口不能与网页管理端口相同";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  if (proxyUser && !/^[A-Za-z0-9_-]{3,32}$/.test(proxyUser)) {
-    errorDivEl.textContent = "代理账号需 3-32 位字母/数字/_/-";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  if (proxyPass && (proxyPass.length < 8 || proxyPass.length > 64 || /\s/.test(proxyPass))) {
-    errorDivEl.textContent = "代理密码需 8-64 位且不能含空格";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  if (!["both", "http", "socks5"].includes(proxyMode)) {
-    errorDivEl.textContent = "代理协议类型无效";
-    errorDivEl.style.display = "block";
-    return;
-  }
-
-  if (routingMode === "fixed_region" && !forceCountry) {
-    errorDivEl.textContent = "请选择一个要锁定的目标国家";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  if (routingMode === "fixed_ip" && !(state && (state.active_openvpn_node_id || state.fixed_node_id))) {
-    errorDivEl.textContent = "启用固定 IP 前，请先连接一个要锁定的节点";
-    errorDivEl.style.display = "block";
-    return;
-  }
-  
-  submitBtn.disabled = true;
-  submitBtn.textContent = "正在保存...";
-  
-  try {
-    const res = await fetchWithTimeout("./api/update_settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        proxy_port: proxyPort,
-        probe_concurrency: probeConcurrency,
-        proxy_user: proxyUser,
-        proxy_pass: proxyPass,
-        proxy_mode: proxyMode,
-        routing_mode: routingMode,
-        force_country: forceCountry,
-        routing_ip_type: routingIpType
-      })
-    }, 25000);
-    const data = await readJsonResponse(res, "保存代理设置失败");
-    if (res.ok && data.ok) {
-      if (data.restart_needed) {
-        successDiv.textContent = "保存成功！代理设置已变更，页面将在 4 秒内自动刷新...";
-        successDiv.style.display = "block";
-        
-        const inputs = $("network_form").querySelectorAll("input, button");
-        inputs.forEach(el => el.disabled = true);
-        
-        setTimeout(() => {
-          window.location.reload();
-        }, 4000);
-      } else {
-        successDiv.textContent = "配置保存成功，已即时生效！";
-        successDiv.style.display = "block";
-        setTimeout(() => {
-          closeNetworkModal();
-          load();
-        }, 1500);
-      }
-    } else {
-      errorDivEl.textContent = data.error || "保存失败，请检查输入";
-      errorDivEl.style.display = "block";
-      submitBtn.disabled = false;
-      submitBtn.textContent = "保存修改";
-    }
-  } catch (err) {
-    errorDivEl.textContent = "连接服务器失败，请稍后重试";
-    errorDivEl.style.display = "block";
-    submitBtn.disabled = false;
-    submitBtn.textContent = "保存修改";
-  }
-}
-
-
-
-async function logoutAdmin() {
-  try {
-    const res = await fetchWithTimeout("./api/logout", { method: "POST" }, 20000);
-    if (res.ok) {
-      window.location.reload();
-    } else {
-      alert("退出登录失败，请稍后重试");
-    }
-  } catch (err) {
-    console.error("退出登录失败", err);
-    alert("退出登录失败: " + (err.message || "网络错误"));
-  }
-}
-
-// 页面加载时自动初始化数据
-load().catch(error => console.error("初始化节点数据失败", error));
-
-// 每 10 秒在前台空闲时自动更新节点与状态，无需手动刷新页面
-let backgroundPollInFlight = false;
-setInterval(async () => {
-  if (backgroundPollInFlight || !isPageVisible()) return;
-  if (typeof state !== "undefined" && !state.is_connecting && !state.maintenance_running && (!testingNodeIds || !testingNodeIds.size)) {
-    backgroundPollInFlight = true;
-    try {
-      const data = await fetchNodesSnapshot();
-      applyNodesSnapshot(data);
-    } catch(e) {
-    } finally {
-      backgroundPollInFlight = false;
-    }
-  }
-}, 10000);
-let gatewayPollInterval = null;
-let gatewayRequestInFlight = false;
-
-function openGatewayModal() {
-  $("admin_dropdown").style.display = "none";
-  showModal("gateway_modal", "#btn_test_proxy");
-  loadGatewayStatus();
-  populateProxyAuthForm();
-  populateScamalyticsForm();
-  if (gatewayPollInterval) clearInterval(gatewayPollInterval);
-  gatewayPollInterval = setInterval(loadGatewayStatus, 3000);
-}
-
-function closeGatewayModal() {
-  hideModal("gateway_modal");
-  if (gatewayPollInterval) {
-    clearInterval(gatewayPollInterval);
-    gatewayPollInterval = null;
-  }
-}
-
-async function loadGatewayStatus() {
-  if (gatewayRequestInFlight || !isPageVisible() || $("gateway_modal").style.display !== "flex") return;
-  gatewayRequestInFlight = true;
-  try {
-    const res = await fetchWithTimeout("./api/gateway_status", { cache: "no-store" }, 20000);
-    if (!res.ok) throw new Error(`网关状态请求失败 (${res.status})`);
-    const data = await res.json();
-    if (data.ok && data.services) {
-      renderGatewayServices(data.services);
-    }
-  } catch (e) {
-    console.error("加载网关状态失败", e);
-  } finally {
-    gatewayRequestInFlight = false;
-  }
-}
-
-function renderGatewayServices(services) {
-  const container = $("gateway_services_list");
-  if (!container) return;
-  
-  let html = "";
-  services.forEach(s => {
-    const statusText = s.status === "running" ? "正在运行" : "已停止";
-    const badgeClass = s.status === "running" ? "available" : "unavailable";
-    const statusPulse = s.status === "running" ? '<span class="badge-pulse"></span>' : '';
-    
-    html += `
-      <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px;">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <strong style="font-size: 14px; color: var(--text-primary);">${esc(s.name)}</strong>
-          <span class="badge ${badgeClass}">${statusPulse}${statusText}</span>
-        </div>
-        <div style="font-size: 12px; color: var(--text-secondary);">${esc(s.details || "-")}</div>
-        ${s.error ? `
-          <div style="font-size: 12px; color: var(--danger); background: rgba(244,63,94,0.08); border: 1px solid rgba(244,63,94,0.15); border-radius: 6px; padding: 6px 10px; margin-top: 4px; line-height: 1.4;">
-            ⚠️ 诊断原因: ${esc(s.error)}
-          </div>
-        ` : ''}
-      </div>
-    `;
+    if(sort === "live") return (nUptimeSec(b) || 0) - (nUptimeSec(a) || 0);
+    return nScore(b) - nScore(a);
   });
-  setHtmlIfChanged(container, html);
+  return rows;
 }
-
-let logsPollInterval = null;
-let rawLogsCache = [];
-let logsRequestInFlight = false;
-const MAX_RENDERED_LOG_LINES = 300;
-
-function openLogsModal() {
-  $("admin_dropdown").style.display = "none";
-  showModal("logs_modal", "#log_filter_select");
-  loadLogs();
-  if (logsPollInterval) clearInterval(logsPollInterval);
-  logsPollInterval = setInterval(loadLogs, 2500);
+function poolPageRows(){
+  const rows = filteredNodes();
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  if(poolPage > pages) poolPage = pages;
+  return {rows, pages, pageRows: rows.slice((poolPage-1)*PAGE_SIZE, poolPage*PAGE_SIZE)};
 }
-
-function closeLogsModal() {
-  hideModal("logs_modal");
-  if (logsPollInterval) {
-    clearInterval(logsPollInterval);
-    logsPollInterval = null;
-  }
-}
-
-async function loadLogs() {
-  if (logsRequestInFlight || !isPageVisible() || $("logs_modal").style.display !== "flex") return;
-  logsRequestInFlight = true;
-  try {
-    const res = await fetchWithTimeout("./api/logs", { cache: "no-store" }, 20000);
-    if (!res.ok) throw new Error(`日志请求失败 (${res.status})`);
-    const data = await res.json();
-    if (Array.isArray(data.logs)) {
-      rawLogsCache = data.logs;
-      filterAndRenderLogs();
-    }
-  } catch (e) {
-    console.error("加载日志失败", e);
-  } finally {
-    logsRequestInFlight = false;
-  }
-}
-
-function filterAndRenderLogs() {
-  const filterVal = $("log_filter_select").value;
-  const term = $("log_terminal_container");
-  if (!term) return;
-  
-  let filtered = rawLogsCache;
-  if (filterVal === "proxy") {
-    filtered = rawLogsCache.filter(l => l.module === "Proxy");
-  } else if (filterVal === "vpn") {
-    filtered = rawLogsCache.filter(l => l.module === "VPN");
-  } else if (filterVal === "system") {
-    filtered = rawLogsCache.filter(l => !["Proxy", "VPN"].includes(l.module));
-  }
-  
-  if (filtered.length === 0) {
-    setHtmlIfChanged(term, `<div style="color: var(--text-secondary); text-align: center; margin-top: 150px;">暂无该类型日志。</div>`);
+function renderPool(){
+  const {rows, pages, pageRows} = poolPageRows();
+  $("pgInfo").textContent = "第 " + poolPage + " / " + pages + " 页 · 共 " + rows.length + " 个节点";
+  $("pgFirst").disabled = $("pgPrev").disabled = poolPage <= 1;
+  $("pgNext").disabled = $("pgLast").disabled = poolPage >= pages;
+  if(!pageRows.length){
+    $("nodeBody").innerHTML = '<tr><td colspan="9" class="empty">没有符合条件的节点，换个筛选试试。</td></tr>';
     return;
   }
-  
-  const linesHtml = filtered.slice(-MAX_RENDERED_LOG_LINES).map(l => {
-    let color = "#a5b4fc";
-    if (l.module === "Proxy") color = "#38bdf8";
-    if (l.module === "VPN") color = "#34d399";
-    if (l.level === "WARNING") color = "#fbbf24";
-    if (l.level === "ERROR") color = "#f43f5e";
-    
-    return `<div style="color: ${color}; margin-bottom: 4px;">[${esc(l.timestamp)}] [${esc(l.level)}] [${esc(l.module)}] ${esc(l.message)}</div>`;
+  $("nodeBody").innerHTML = pageRows.map(n => {
+    const cc = nCC(n), score = nScore(n), lat = nLat(n), tl = typeLabel(nType(n));
+    const st = nStatus(n);
+    const stPill = st === "alive" ? '<span class="pill alive">可用</span>'
+                 : st === "dead" ? '<span class="pill dead">失效</span>'
+                 : '<span class="pill wait">待检测</span>';
+    const poolNode = poolById(n.id);
+    const risk = (poolNode && poolNode.shared_risk) || estRisk(n.purity);
+    const up = nUptimeSec(n);
+    const boundExit = EXITS.find(e => e.node_id === n.id);
+    return "<tr>"
+      + "<td><b>" + esc(cc) + " · " + esc(ccName(cc)) + "</b>"
+      + (n.proto ? ' <span style="color:var(--muted);font-size:12px">' + esc(String(n.proto).toUpperCase()) + "</span>" : "")
+      + (boundExit ? ' <span class="pill alive">出口' + esc(boundExit.id) + "在用</span>" : "")
+      + '<br><span class="mono" style="color:var(--muted);font-size:12.5px">' + esc(nIp(n)) + "</span></td>"
+      + '<td><span class="pill ' + tl[1] + '">' + tl[0] + "</span></td>"
+      + '<td class="score ' + scoreClass(score) + '">' + (score >= 0 ? score : "未测") + "</td>"
+      + "<td>" + riskBadge(risk) + "</td>"
+      + '<td class="mono">' + (lat != null ? Math.round(lat) + " ms" : "—") + "</td>"
+      + '<td class="hide-m">' + (up != null ? fmtDur(up) : "—") + "</td>"
+      + '<td class="hide-m">' + esc(nOwner(n) || "—") + "</td>"
+      + "<td>" + stPill + "</td>"
+      + '<td style="white-space:nowrap">'
+      + '<button class="star' + (FAVS.has(n.id) ? " on" : "") + '" data-node-act="fav" data-node="'
+      + esc(n.id) + '" title="收藏">' + (FAVS.has(n.id) ? "★" : "☆") + "</button>"
+      + '<button class="btn ghost sm" data-node-act="test" data-node="' + esc(n.id) + '">测</button> '
+      + '<button class="btn gold sm" data-node-act="menu" data-node="' + esc(n.id) + '">切到出口 ▾</button>'
+      + "</td></tr>";
   }).join("");
-  
-  const isAtBottom = term.scrollHeight - term.clientHeight <= term.scrollTop + 50;
-  
-  const changed = setHtmlIfChanged(term, linesHtml);
-  
-  if (changed && isAtBottom) {
-    term.scrollTop = term.scrollHeight;
+}
+async function nodeAction(act, nodeId, btn){
+  const n = NODES.find(x => x.id === nodeId);
+  try{
+    if(act === "fav"){
+      await busy(btn, null, async () => {
+        const d = await api("./api/toggle_favorite", {body:{id:nodeId}});
+        if(Array.isArray(d.favorite_node_ids)) FAVS = new Set(d.favorite_node_ids);
+        else FAVS.has(nodeId) ? FAVS.delete(nodeId) : FAVS.add(nodeId);
+        toast(FAVS.has(nodeId) ? "已收藏 ⭐" : "已取消收藏");
+        renderPool(); renderExits();
+      });
+      return;
+    }
+    if(act === "test"){
+      await busy(btn, "测…", async () => {
+        await api("./api/test_nodes", {body:{ids:[nodeId]}, timeout:120000});
+        toast("节点 " + (n ? nIp(n) : nodeId) + " 检测完成，正在刷新结果…");
+        await loadAll(true);
+      });
+      return;
+    }
+    if(act === "menu"){ openExitMenu(btn, nodeId); return; }
+  }catch(err){ toast("操作失败：" + err.message); }
+}
+function openExitMenu(btn, nodeId){
+  const m = $("exitMenu");
+  const n = NODES.find(x => x.id === nodeId);
+  const label = n ? (nCC(n) + " " + ccName(nCC(n)) + " " + nIp(n)) : nodeId;
+  m.innerHTML = '<div style="padding:9px 12px;color:var(--muted);font-size:12.5px">把 '
+    + esc(label) + " 切到哪个出口？（共 " + EXITS.length + " 个）</div>"
+    + (EXITS.length ? EXITS.map(e => {
+        const cc = String(e.country || "").toUpperCase();
+        const score = typeof e.purity === "number" ? e.purity : -1;
+        return '<button data-menu-exit="' + esc(e.id) + '" data-menu-node="' + esc(nodeId) + '"'
+          + ' style="display:flex;width:100%;align-items:center;gap:10px;padding:11px 12px;border:0;'
+          + 'border-radius:11px;cursor:pointer;background:transparent;color:var(--text);text-align:left"'
+          + ' onmouseover="this.style.background=\'rgba(245,185,66,.16)\'"'
+          + ' onmouseout="this.style.background=\'transparent\'">'
+          + '<b style="color:var(--gold)">出口 ' + esc(e.id) + "</b>"
+          + "<span>" + esc(cc) + " " + esc(ccName(cc)) + "</span>"
+          + '<span class="mono" style="margin-left:auto;color:var(--muted);font-size:12px">'
+          + esc(e.exit_ip || e.node_ip || "—") + "</span>"
+          + '<span class="score ' + scoreClass(score) + '">' + (score >= 0 ? score : "未测") + "</span>"
+          + "</button>";
+      }).join("") : '<div style="padding:12px;color:var(--muted)">暂无出口</div>');
+  m.style.display = "block";
+  const r = btn.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 328)) + "px";
+  m.style.top = Math.max(8, Math.min(r.bottom + 8, innerHeight - m.offsetHeight - 16)) + "px";
+}
+function closeExitMenu(){ $("exitMenu").style.display = "none"; }
+
+/* ============ 挑 IP 弹窗 ============ */
+let pickerExit = null, pickedNode = "";
+function openPicker(exitId){
+  pickerExit = exitId; pickedNode = "";
+  $("pickerTitle").textContent = "出口 " + exitId + " · 挑 IP";
+  renderPicker();
+  $("pickerMask").classList.add("show");
+}
+function pickerRows(){
+  const c = $("pCountry").value, t = $("pType").value,
+        sort = $("pSort").value, q = $("pQ").value.trim().toLowerCase();
+  const bound = boundNodeIds(Number(pickerExit));
+  let rows = POOL.filter(n => {
+    const cc = String(n.country || "").toUpperCase();
+    if(c && cc !== c) return false;
+    if(t && normType(n.type) !== t) return false;
+    if(q && !((n.ip || "") + " " + (n.id || "")).toLowerCase().includes(q)) return false;
+    return true;
+  }).map(n => ({...n, _lat: nodeLatById(n.id), _bound: bound.has(n.id)}));
+  rows.sort((a,b) => sort === "lat"
+    ? (a._lat == null ? 1e9 : a._lat) - (b._lat == null ? 1e9 : b._lat)
+    : (b.score ?? -1) - (a.score ?? -1));
+  return rows;
+}
+function renderPicker(){
+  const rows = pickerRows();
+  const shown = rows.slice(0, 100);
+  $("pickerList").innerHTML = (shown.map(n => {
+    const cc = String(n.country || "").toUpperCase();
+    const score = typeof n.score === "number" ? n.score : -1;
+    const tl = typeLabel(n.type);
+    const sel = pickedNode === n.id;
+    return '<label class="pickItem' + (sel ? " sel" : "") + '"'
+      + (n._bound ? ' style="opacity:.45"' : "") + ">"
+      + '<input type="radio" name="pick" value="' + esc(n.id) + '"'
+      + (sel ? " checked" : "") + (n._bound ? " disabled" : "") + ">"
+      + '<span style="flex:1;min-width:0"><b>' + esc(cc) + " · " + esc(ccName(cc)) + "</b> "
+      + '<span class="pill ' + tl[1] + '">' + tl[0] + "</span>"
+      + (n.proto ? ' <span style="color:var(--muted);font-size:12px">' + esc(String(n.proto).toUpperCase()) + "</span>" : "")
+      + (n._bound ? ' <span class="pill wait">已被其他出口占用</span>' : "")
+      + '<br><span class="mono" style="color:var(--muted);font-size:13px">' + esc(n.ip || n.id) + "</span></span>"
+      + '<span style="text-align:right"><span class="score ' + scoreClass(score)
+      + '" style="font-size:19px">' + (score >= 0 ? score : "未测") + "</span>"
+      + '<span style="color:var(--muted);font-size:12px"> 纯净度</span><br>'
+      + riskBadge(n.shared_risk || "unknown")
+      + '<span class="mono" style="color:var(--muted);font-size:12.5px"> '
+      + (n._lat != null ? Math.round(n._lat) + "ms" : "延迟—") + "</span></span>"
+      + "</label>";
+  }).join("") || '<p style="color:var(--muted)">池内没有符合条件的节点，先刷新节点池或换个筛选。</p>')
+    + (rows.length > shown.length
+      ? '<p style="color:var(--muted);font-size:13px">共 ' + rows.length + " 个候选，只显示前 "
+        + shown.length + " 个，用筛选/搜索缩小范围。</p>" : "");
+  $("pickerList").querySelectorAll('input[name="pick"]').forEach(r =>
+    r.addEventListener("change", () => { pickedNode = r.value; renderPicker(); }));
+}
+async function confirmPicker(btn){
+  if(!pickedNode){ toast("先选一个 IP 再钉"); return; }
+  await busy(btn, "切换中…", async () => {
+    await api("./api/exits/set_fixed", {body:{exit:Number(pickerExit), node_id:pickedNode}, timeout:90000});
+    $("pickerMask").classList.remove("show");
+    toast("出口 " + pickerExit + " 已钉住所选 IP（固定 IP 模式）✅");
+    await loadExits(true);
+  }).catch(err => { toast("挑 IP 失败：" + err.message); loadExits(true); });
+}
+
+/* ============ 换国家弹窗 ============ */
+let countryExit = null, pickedCountry = "";
+function openCountry(exitId){
+  countryExit = exitId;
+  const e = findExit(exitId);
+  pickedCountry = String((e && e.policy && e.policy.country) || (e && e.country) || "").toUpperCase();
+  $("countryTitle").textContent = "出口 " + exitId + " · 换国家";
+  const counts = {};
+  POOL.forEach(n => { const c = String(n.country || "").toUpperCase(); if(c) counts[c] = (counts[c]||0)+1; });
+  const list = Object.entries(counts).sort((a,b) => b[1]-a[1]);
+  $("countryGrid").innerHTML = list.length ? list.map(([c,v]) =>
+    '<button data-country="' + esc(c) + '"' + (c === pickedCountry ? ' class="sel"' : "") + ">"
+    + esc(c) + " " + esc(ccName(c)) + "<small>池内 " + v + " 个节点</small></button>").join("")
+    : '<p style="color:var(--muted);grid-column:1/-1">节点池暂无候选国家，先刷新节点池。</p>';
+  $("countryGrid").querySelectorAll("[data-country]").forEach(b =>
+    b.addEventListener("click", () => {
+      pickedCountry = b.dataset.country;
+      $("countryGrid").querySelectorAll("button").forEach(x =>
+        x.classList.toggle("sel", x === b));
+    }));
+  $("countryMask").classList.add("show");
+}
+async function confirmCountry(btn){
+  if(!pickedCountry){ toast("先选一个国家"); return; }
+  const e = findExit(countryExit);
+  const ipType = (e && e.policy && e.policy.ip_type) || "any";
+  await busy(btn, "切换中…", async () => {
+    await api("./api/exits/set_mode", {body:{exit:Number(countryExit), mode:"auto"}});
+    const d = await api("./api/exits/set_policy",
+      {body:{exit:Number(countryExit), country:pickedCountry, ip_type:ipType}, timeout:90000});
+    $("countryMask").classList.remove("show");
+    toast(d.message || ("出口 " + countryExit + " 已切到" + ccName(pickedCountry) + " ✅"));
+    await loadExits(true);
+  }).catch(err => { toast("换国家失败：" + err.message); loadExits(true); });
+}
+
+/* ============ 单口代理账号弹窗 ============ */
+let authExit = null;
+function openAuth(exitId){
+  authExit = exitId;
+  const e = findExit(exitId);
+  $("authTitle").textContent = "出口 " + exitId + " · 代理账号";
+  $("authHint").textContent = e && e.auth_mode === "own"
+    ? "当前使用独立账号 " + (e.auth_user || "") + "。改完立即生效，已连接的客户端需换新账号重连；也可恢复共用账号。"
+    : "当前使用共用账号 " + ((e && e.auth_user) || SHARED_USER || "") + "。在这里给该口单独设账号密码，改完立即生效。";
+  $("authUser").value = e && e.auth_mode === "own" ? (e.auth_user || "") : "";
+  $("authPass").value = "";
+  $("btnClearAuth").disabled = !(e && e.auth_mode === "own");
+  $("authMask").classList.add("show");
+}
+
+/* ============ 设置页 ============ */
+function fillSettings(){
+  if(document.activeElement && $("page-set").contains(document.activeElement) &&
+     ["INPUT","SELECT","TEXTAREA"].includes(document.activeElement.tagName)) return;
+  $("sRoutingMode").value = STATE.routing_mode || "auto";
+  $("sForceCountry").value = String(STATE.force_country || "").toUpperCase();
+  $("sRoutingIpType").value = STATE.routing_ip_type || "all";
+  if(STATE.probe_concurrency != null) $("sProbeConc").value = STATE.probe_concurrency;
+  if(STATE.proxy_port != null) $("sProxyPort").value = STATE.proxy_port;
+  $("sProxyMode").value = STATE.proxy_mode || "both";
+  const dc = STATE.discovery_countries;
+  $("sDiscovery").textContent = Array.isArray(dc) && dc.length
+    ? dc.map(c => String(c).toUpperCase() + " " + ccName(String(c).toUpperCase())).join(" / ")
+    : (dc ? String(dc) : "–");
+  $("sLastCheck").textContent = STATE.last_check_message || "–";
+  if(STATE.username) $("cUsername").value = STATE.username;
+  if(STATE.port != null) $("cPort").value = STATE.port;
+  if(STATE.secret_path) $("cSecret").value = STATE.secret_path;
+}
+async function loadScam(){
+  try{
+    const d = await api("./api/scamalytics_config", {timeout:15000});
+    scamLoaded = true;
+    if(d.user) $("scamUser").value = d.user;
+    if(d.host) $("scamHost").value = d.host;
+    $("scamKey").placeholder = d.configured
+      ? "已配置 " + (d.key_masked || "") + "，留空不修改" : "粘贴欢迎邮件里的 key";
+    $("scamStatus").textContent = d.configured
+      ? "已启用" + (d.source ? "（来源：" + (d.source === "panel" ? "面板保存" : "环境变量") + "）" : "")
+        + (d.today_used != null ? "，今日已用 " + d.today_used +
+            (d.daily_limit != null ? " / " + d.daily_limit : "") + " 次（本地上限）" : "")
+      : "未配置，当前使用兜底数据源验纯净度";
+  }catch(e){
+    $("scamStatus").textContent = "读取 Scamalytics 配置失败：" + e.message;
+  }
+}
+function logCat(l){
+  const txt = ((l.level || "") + " " + (l.type || "") + " " + (l.module || "") + " " +
+               (l.message || l.text || "")).toLowerCase();
+  if(/error|fail|错误|失败|异常|exception/.test(txt)) return "error";
+  if(/switch|切换|换优|换节点|兜底/.test(txt)) return "switch";
+  if(/probe|探测|巡检|检测|check/.test(txt)) return "probe";
+  if(/connect|连接|隧道|出口|vpn|proxy/.test(txt)) return "conn";
+  return "other";
+}
+let LOGS = [];
+function renderLogs(){
+  const f = $("logFilter").value;
+  const rows = LOGS.filter(l => !f || logCat(l) === f);
+  $("logCount").textContent = "显示 " + rows.length + " / " + LOGS.length + " 条";
+  $("logBox").innerHTML = rows.length ? rows.slice(-400).map(l => {
+    const time = l.time || l.timestamp || l.ts || "";
+    const level = l.level || l.type || "";
+    const msg = l.message || l.text || l.msg || JSON.stringify(l);
+    const cat = logCat(l);
+    const color = cat === "error" ? "var(--red)" : cat === "switch" ? "var(--gold)"
+                : cat === "probe" ? "var(--cyan)" : "#b9c6f2";
+    return '<div style="color:' + color + '">'
+      + (time ? "[" + esc(fmtTime(time)) + "] " : "")
+      + (level ? "[" + esc(level) + "] " : "")
+      + (l.module ? "[" + esc(l.module) + "] " : "")
+      + esc(msg) + "</div>";
+  }).join("") : "没有符合筛选的日志。";
+  $("logBox").scrollTop = $("logBox").scrollHeight;
+}
+async function loadLogs(btn){
+  await busy(btn, "刷新中…", async () => {
+    const d = await api("./api/logs", {timeout:20000});
+    LOGS = Array.isArray(d.logs) ? d.logs : (Array.isArray(d) ? d : []);
+    logsLoaded = true;
+    renderLogs();
+  }).catch(err => toast("加载日志失败：" + err.message));
+}
+
+/* ============ 导航 ============ */
+function gotoPage(page){
+  curPage = page;
+  document.querySelectorAll("#nav button, #tabbar button").forEach(b =>
+    b.classList.toggle("on", b.dataset.page === page));
+  document.querySelectorAll(".page").forEach(p =>
+    p.classList.toggle("on", p.id === "page-" + page));
+  window.scrollTo({top:0, behavior:"smooth"});
+  if(page === "pool" && !NODES.length) loadNodes();
+  if(page === "set"){
+    if(!logsLoaded) loadLogs();
+    if(!scamLoaded) loadScam();
+    fillSettings();
   }
 }
 
-function copyLogContent() {
-  const term = $("log_terminal_container");
-  if (!term) return;
-  
-  const text = term.innerText || term.textContent;
-  if (!text || text.includes("暂无今日") || text.includes("暂无该类型")) {
-    alert("当前没有可供复制的日志。");
-    return;
-  }
-  
-  navigator.clipboard.writeText(text).then(() => {
-    alert("日志内容已成功复制到剪贴板！");
-  }).catch(err => {
-    console.error("复制失败", err);
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-    alert("日志内容已复制到剪贴板！");
+/* ============ 事件绑定 ============ */
+document.querySelectorAll("#nav button, #tabbar button").forEach(b =>
+  b.addEventListener("click", () => gotoPage(b.dataset.page)));
+
+$("exitGrid").addEventListener("click", ev => {
+  const btn = ev.target.closest("[data-act]");
+  if(btn) exitAction(btn.dataset.act, btn.dataset.exit, btn);
+});
+$("exitGrid").addEventListener("change", ev => {
+  if(ev.target.matches("[data-mode]")) onModeChange(ev.target);
+  if(ev.target.matches("[data-iptype]")) onIpTypeChange(ev.target);
+});
+$("exitCountSel").addEventListener("change", async ev => {
+  const count = Number(ev.target.value);
+  ev.target.disabled = true;
+  try{
+    await api("./api/exits/set_count", {body:{count}, timeout:90000});
+    toast("已切换为 " + count + " 个出口，节点池的切换菜单会自动跟随");
+    await loadExits(true);
+  }catch(err){
+    toast("调整出口数量失败：" + err.message);
+    renderCountSel();
+  }finally{ ev.target.disabled = false; }
+});
+async function refreshPool(btn){
+  await busy(btn, "刷新中…", async () => {
+    const d = await api("./api/refresh_nodes", {body:{}, timeout:120000});
+    toast(d.message || "节点池刷新已触发，正在拉取最新列表…");
+    await loadAll(true);
+  }).catch(err => toast("刷新节点池失败：" + err.message));
+}
+$("btnRefreshPool").addEventListener("click", ev => refreshPool(ev.currentTarget));
+$("btnPoolRefresh").addEventListener("click", ev => refreshPool(ev.currentTarget));
+$("btnCheckAll").addEventListener("click", async ev => {
+  if(!EXITS.length){ toast("暂无出口可检测"); return; }
+  await busy(ev.currentTarget, "检测中…", async () => {
+    const results = [];
+    for(const e of EXITS){
+      try{
+        const d = await api("./api/exits/check", {body:{exit:Number(e.id)}, timeout:60000});
+        results.push("出口" + e.id + " " + checkSummary(d.result));
+      }catch(err){ results.push("出口" + e.id + " 检测失败：" + err.message); }
+    }
+    toast(results.join("；"));
+    await loadExits(true);
   });
-}
+});
+$("btnCopyAll").addEventListener("click", () => {
+  if(!EXITS.length){ toast("暂无出口可复制"); return; }
+  copyText(EXITS.map(proxyAddr).join("\n"), "已复制全部 " + EXITS.length + " 个代理地址，去指纹浏览器粘贴吧 ✅");
+});
 
-function exportLogContent() {
-  const term = $("log_terminal_container");
-  if (!term) return;
-  
-  const text = term.innerText || term.textContent;
-  if (!text || text.includes("暂无今日") || text.includes("暂无该类型")) {
-    alert("当前没有可供导出的日志。");
-    return;
+/* 节点池筛选/分页/批量 */
+["fCountry","fType","fStatus","fSort","fQ"].forEach(id =>
+  $(id).addEventListener("input", () => { poolPage = 1; renderPool(); }));
+$("pgFirst").addEventListener("click", () => { poolPage = 1; renderPool(); });
+$("pgPrev").addEventListener("click", () => { poolPage = Math.max(1, poolPage-1); renderPool(); });
+$("pgNext").addEventListener("click", () => { poolPage += 1; renderPool(); });
+$("pgLast").addEventListener("click", () => { poolPage = poolPageRows().pages; renderPool(); });
+$("nodeBody").addEventListener("click", ev => {
+  const btn = ev.target.closest("[data-node-act]");
+  if(btn) nodeAction(btn.dataset.nodeAct, btn.dataset.node, btn);
+});
+$("exitMenu").addEventListener("click", async ev => {
+  const btn = ev.target.closest("[data-menu-exit]");
+  if(!btn) return;
+  closeExitMenu();
+  try{ await doSwitch(btn.dataset.menuExit, btn.dataset.menuNode, null); }
+  catch(err){ toast("切换失败：" + err.message); loadExits(true); }
+});
+document.addEventListener("click", ev => {
+  const m = $("exitMenu");
+  if(m.style.display === "block" && !m.contains(ev.target) &&
+     !ev.target.closest('[data-node-act="menu"]')) closeExitMenu();
+});
+$("btnTestPage").addEventListener("click", async ev => {
+  const ids = poolPageRows().pageRows.map(n => n.id).filter(Boolean);
+  if(!ids.length){ toast("本页没有节点可检测"); return; }
+  await busy(ev.currentTarget, "检测中…", async () => {
+    /* 后端单次上限默认 5 个，分批串行测完整页 */
+    for(let i = 0; i < ids.length; i += 5)
+      await api("./api/test_nodes", {body:{ids: ids.slice(i, i+5)}, timeout:180000});
+    toast("本页 " + ids.length + " 个节点检测完成，正在刷新结果…");
+    await loadAll(true);
+  }).catch(err => toast("批量检测失败：" + err.message));
+});
+$("btnFireEye").addEventListener("click", async ev => {
+  const ids = poolPageRows().pageRows.map(n => n.id).filter(Boolean);
+  if(!ids.length){ toast("本页没有节点可验"); return; }
+  await busy(ev.currentTarget, "验纯中…", async () => {
+    const d = await api("./api/check_purity", {body:{ids}, timeout:180000});
+    toast(d.message || ("火眼金睛已验完本页 " + ids.length + " 个节点纯净度，正在刷新…"));
+    await loadAll(true);
+  }).catch(err => toast("火眼金睛失败：" + err.message));
+});
+$("btnClearPurity").addEventListener("click", () =>
+  toast("后端暂未提供清除纯净度缓存的接口，缓存会随节点刷新自动过期；想立即重验可用「火眼金睛」"));
+
+/* 弹窗通用关闭 */
+document.querySelectorAll("[data-close]").forEach(b =>
+  b.addEventListener("click", () => $(b.dataset.close).classList.remove("show")));
+["countryMask","pickerMask","authMask"].forEach(id =>
+  $(id).addEventListener("click", ev => { if(ev.target.id === id) $(id).classList.remove("show"); }));
+document.addEventListener("keydown", ev => {
+  if(ev.key === "Escape"){
+    ["countryMask","pickerMask","authMask"].forEach(id => $(id).classList.remove("show"));
+    closeExitMenu();
   }
-  
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const filterVal = $("log_filter_select").value;
-  a.download = `vpngate_log_${filterVal}_${dateStr}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
+});
+["pCountry","pType","pSort","pQ"].forEach(id =>
+  $(id).addEventListener("input", renderPicker));
+$("btnConfirmPicker").addEventListener("click", ev => confirmPicker(ev.currentTarget));
+$("btnConfirmCountry").addEventListener("click", ev => confirmCountry(ev.currentTarget));
+
+/* 单口账号 */
+$("authForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const user = $("authUser").value.trim(), pass = $("authPass").value;
+  if(!user || !pass){ toast("账号和密码都要填"); return; }
+  await busy($("btnSaveAuth"), "保存中…", async () => {
+    await api("./api/exits/set_auth_exit", {body:{exit:Number(authExit), user, pass}});
+    $("authMask").classList.remove("show");
+    toast("出口 " + authExit + " 独立账号已保存 ✅");
+    await loadExits(true);
+  }).catch(err => toast("保存失败：" + err.message));
+});
+$("btnClearAuth").addEventListener("click", async ev => {
+  if(!confirm("出口 " + authExit + " 恢复使用共用账号？")) return;
+  await busy(ev.currentTarget, "处理中…", async () => {
+    await api("./api/exits/clear_auth_exit", {body:{exit:Number(authExit)}});
+    $("authMask").classList.remove("show");
+    toast("出口 " + authExit + " 已恢复共用账号 ✅");
+    await loadExits(true);
+  }).catch(err => toast("操作失败：" + err.message));
+});
+
+/* 设置表单 */
+$("settingsForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const routingMode = $("sRoutingMode").value;
+  const forceCountry = $("sForceCountry").value;
+  if(routingMode === "fixed_region" && !forceCountry){
+    toast("固定地区模式要先选一个锁定的国家"); return;
+  }
+  const body = {
+    proxy_port: Number($("sProxyPort").value) || STATE.proxy_port,
+    routing_mode: routingMode,
+    force_country: forceCountry,
+    routing_ip_type: $("sRoutingIpType").value,
+    probe_concurrency: Number($("sProbeConc").value) || STATE.probe_concurrency || 3,
+    proxy_mode: $("sProxyMode").value
+    /* proxy_user / proxy_pass 不带：共用账号在上方表单单独改，留空不改 */
+  };
+  await busy($("btnSaveSettings"), "保存中…", async () => {
+    const d = await api("./api/update_settings", {body, timeout:60000});
+    toast(d.message || "设置已保存，立即生效 ✅");
+    if(d.restart_needed) toast("设置已保存，服务正在重启，几秒后刷新页面");
+    await loadNodes(true);
+  }).catch(err => toast("保存设置失败：" + err.message));
+});
+$("sharedAuthForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const user = $("sharedAuthUser").value.trim(), pass = $("sharedAuthPass").value;
+  if(!user || !pass){ toast("共用账号和密码都要填"); return; }
+  await busy($("btnSaveSharedAuth"), "保存中…", async () => {
+    await api("./api/exits/set_auth", {body:{user, pass}});
+    $("sharedAuthPass").value = "";
+    toast("共用代理账号已更新，全部出口的复制地址已同步 ✅");
+    await loadExits(true);
+  }).catch(err => toast("保存失败：" + err.message));
+});
+$("credForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const username = $("cUsername").value.trim();
+  const password = $("cPassword").value;
+  const port = Number($("cPort").value);
+  const secretPath = $("cSecret").value.trim();
+  if(!username){ toast("面板账号不能为空"); return; }
+  if(!port || port < 1 || port > 65535){ toast("网页管理端口要在 1–65535 之间"); return; }
+  if(!/^[A-Za-z0-9]+$/.test(secretPath)){ toast("登录安全后缀只能由字母和数字组成"); return; }
+  if(!confirm("确认保存面板账号设置？改账号/密码后需重新登录，改端口/后缀会重启面板。")) return;
+  await busy($("btnSaveCred"), "保存中…", async () => {
+    const d = await api("./api/update_credentials",
+      {body:{username, password, port, secret_path:secretPath}, timeout:60000});
+    $("cPassword").value = "";
+    if(d.restart_needed){
+      toast("已保存，面板重启中，4 秒后跳转到新地址…");
+      setTimeout(() => {
+        location.href = location.protocol + "//" + location.hostname + ":" + port + "/" + secretPath + "/";
+      }, 4000);
+    }else if(d.reauth_required){
+      toast("账号密码已保存，请重新登录…");
+      setTimeout(() => location.reload(), 1500);
+    }else{
+      toast(d.message || "面板账号已保存 ✅");
+      await loadNodes(true);
+    }
+  }).catch(err => toast("保存失败：" + err.message));
+});
+$("scamForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const user = $("scamUser").value.trim();
+  const key = $("scamKey").value.trim();
+  const host = $("scamHost").value.trim();
+  if(!user){ toast("请填 API 用户名（欢迎邮件里的 user）"); return; }
+  await busy($("btnSaveScam"), "保存中…", async () => {
+    const d = await api("./api/scamalytics_config", {body:{user, key, host}, timeout:60000});
+    $("scamKey").value = "";
+    toast(d.message || "Scamalytics 配置已保存 ✅");
+    await loadScam();
+  }).catch(err => toast("保存失败：" + err.message));
+});
+$("btnClearScam").addEventListener("click", async ev => {
+  if(!confirm("清除面板保存的 Scamalytics 配置？清除后回退到环境变量，没配环境变量就用兜底数据源。")) return;
+  await busy(ev.currentTarget, "清除中…", async () => {
+    const d = await api("./api/scamalytics_config", {body:{clear:true}, timeout:60000});
+    $("scamUser").value = ""; $("scamKey").value = ""; $("scamHost").value = "";
+    toast(d.message || "已清除 ✅");
+    await loadScam();
+  }).catch(err => toast("清除失败：" + err.message));
+});
+$("btnCheckUpdate").addEventListener("click", async ev => {
+  $("updateStatus").textContent = "正在检查…";
+  await busy(ev.currentTarget, "检查中…", async () => {
+    const d = await api("./api/check_update", {timeout:60000});
+    let txt;
+    if(d.update_available){
+      txt = "发现新版 " + (d.latest_tag || d.latest || d.latest_version || "");
+      if(d.update_command) txt += "，升级命令：" + d.update_command;
+    }else if(d.message) txt = d.message;
+    else txt = "当前 " + (d.current_version_label || d.current_version || "") + " 已是最新正式版";
+    $("updateStatus").textContent = txt;
+    toast(txt);
+  }).catch(err => {
+    $("updateStatus").textContent = "检查失败：" + err.message;
+    toast("检查更新失败：" + err.message);
+  });
+});
+$("btnLogout").addEventListener("click", async ev => {
+  if(!confirm("退出登录？")) return;
+  await busy(ev.currentTarget, "退出中…", async () => {
+    await api("./api/logout", {body:{}});
+    location.reload();
+  }).catch(err => toast("退出失败：" + err.message));
+});
+$("logFilter").addEventListener("change", renderLogs);
+$("btnRefreshLogs").addEventListener("click", ev => loadLogs(ev.currentTarget));
+
+/* ============ 启动与自动刷新 ============ */
+loadAll();
+setInterval(() => { if(!document.hidden) loadExits(true); }, 15000);
+setInterval(() => { if(!document.hidden && curPage === "pool") loadNodes(true); }, 60000);
 </script>
-</body></html>"""
+</body>
+</html>
+"""
 
 def check_proxy_health() -> dict[str, Any]:
     # 1. 检测代理服务端口是否在监听
@@ -7337,7 +5413,7 @@ def active_node_pinger() -> None:
 class Handler(BaseHTTPRequestHandler):
     def get_secret_path(self) -> str:
         ui_cfg = load_ui_config()
-        return ui_cfg.get("secret_path", "EJsW2EeBo9lY")
+        return ui_cfg.get("secret_path", "")
 
     def is_authorized(self) -> bool:
         ui_cfg = load_ui_config()
@@ -7415,6 +5491,9 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self) -> None:
+        if urllib.parse.urlsplit(self.path).path.startswith("/api/v1/"):
+            v1_dispatch(self, "GET")
+            return
         effective_path = self.validate_path()
         if effective_path == "": return
         
@@ -7428,6 +5507,8 @@ class Handler(BaseHTTPRequestHandler):
                 
         if effective_path in ("/", "/index.html"):
             self.send_bytes(INDEX_HTML.encode("utf-8"), "text/html; charset=utf-8")
+        elif effective_path.startswith("/api/exits"):
+            exits_panel_get(self, effective_path)
         elif effective_path == "/api/nodes":
             global last_active_ping_time, last_active_latency, active_openvpn_node_id
             nodes = read_nodes()
@@ -7457,6 +5538,11 @@ class Handler(BaseHTTPRequestHandler):
                         ).start()
                     if last_active_latency > 0:
                         active_node["latency_ms"] = last_active_latency
+            _probe_map = _load_probe_map()
+            _ip_cache = _load_ip_cache_memo()
+            _known_ids = {str(n.get("id") or "") for n in nodes}
+            nodes.extend(_pool_extra_nodes(_known_ids, _ip_cache))
+            _apply_probe_overlay(nodes, _probe_map)
             purity_cache = load_purity_cache()
             now_ts = int(time.time())
             stripped_nodes = []
@@ -7613,6 +5699,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         global is_connecting
+        if urllib.parse.urlsplit(self.path).path.startswith("/api/v1/"):
+            v1_dispatch(self, "POST")
+            return
         effective_path = self.validate_path()
         if effective_path == "": return
         
@@ -7681,6 +5770,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
             return
 
+        if effective_path.startswith("/api/exits"):
+            exits_panel_post(self, effective_path)
+            return
+
         if effective_path == "/api/update_credentials":
             try:
                 payload = self.read_json_body()
@@ -7709,7 +5802,7 @@ class Handler(BaseHTTPRequestHandler):
                 expected_username = ui_cfg.get("username", "")
                 expected_password = ui_cfg.get("password", "")
                 expected_port = ui_cfg.get("port", 8787)
-                expected_suffix = ui_cfg.get("secret_path", "EJsW2EeBo9lY")
+                expected_suffix = ui_cfg.get("secret_path", "")
 
                 if ports_conflict(new_port_int, ui_cfg.get("proxy_port", 7928)):
                     self.send_json({"ok": False, "error": "网页管理端口不能与代理出站端口相同"}, HTTPStatus.BAD_REQUEST)
@@ -8245,6 +6338,406 @@ class Tee:
     def __getattr__(self, attr: str) -> Any:
         return getattr(self.stdout, attr)
 
+
+_POOL_CC_CN = {
+    "JP": "日本", "KR": "韩国", "US": "美国", "TH": "泰国", "VN": "越南",
+    "SG": "新加坡", "TW": "台湾", "HK": "香港", "GB": "英国", "DE": "德国",
+    "AU": "澳大利亚", "CA": "加拿大", "FR": "法国",
+}
+_ip_cache_memo: dict[str, Any] = {"mtime": 0.0, "data": {}}
+
+
+def _load_ip_cache_memo() -> dict[str, Any]:
+    path = DATA_DIR / "ip_cache.json"
+    try:
+        mtime = path.stat().st_mtime
+    except Exception:
+        return {}
+    if _ip_cache_memo["mtime"] != mtime:
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict):
+                _ip_cache_memo["mtime"] = mtime
+                _ip_cache_memo["data"] = data
+        except Exception:
+            pass
+    return _ip_cache_memo["data"]
+
+
+def _load_probe_map() -> dict[str, Any]:
+    try:
+        data = json.loads(exits_engine.PROBE_FILE.read_text())
+        nodes = data.get("nodes") if isinstance(data, dict) else None
+        return nodes if isinstance(nodes, dict) else {}
+    except Exception:
+        return {}
+
+
+def _config_node_dict(node_id: str, with_text: bool = True) -> dict[str, Any] | None:
+    """长尾节点（仅存在于 configs 目录、未进 nodes.json）按 ID 现拼节点字典。"""
+    parts = str(node_id or "").split("_")
+    if len(parts) != 4:
+        return None
+    cc, ip, port_s = parts[0], parts[1], parts[2]
+    cfg_path = CONFIG_DIR / f"{node_id}.ovpn"
+    if not cfg_path.is_file():
+        return None
+    node: dict[str, Any] = {
+        "id": node_id,
+        "country": _POOL_CC_CN.get(cc, cc),
+        "country_short": cc,
+        "geo_country_short": cc,
+        "host_name": "",
+        "ip": ip,
+        "remote_host": ip,
+        "remote_port": parse_int(port_s),
+        "proto": "tcp",
+        "score": 0,
+        "ping": 0,
+        "speed": 0,
+        "sessions": 0,
+        "owner": "",
+        "asn": "",
+        "as_name": "",
+        "location": "",
+        "ip_type": "",
+        "ip_type_confidence": "",
+        "ip_type_reason": "",
+        "ip_type_sources": [],
+        "quality": "",
+        "is_hosting": False,
+        "is_mobile": False,
+        "is_proxy": False,
+        "latency_ms": 0,
+        "probe_status": "not_checked",
+        "probe_message": "",
+        "probed_at": 0,
+        "fetched_at": 0,
+        "config_file": str(cfg_path),
+        "active": False,
+    }
+    if with_text:
+        try:
+            node["config_text"] = cfg_path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            node["config_text"] = ""
+    return node
+
+
+def _enrich_synthetic_node(node: dict[str, Any], ip_cache: dict[str, Any]) -> None:
+    ip = str(node.get("ip") or "")
+    if not ip:
+        return
+    ent = ip_cache.get(ip)
+    if isinstance(ent, dict) and ent:
+        for field in ("owner", "asn", "as_name", "location", "quality"):
+            if ent.get(field):
+                node[field] = ent[field]
+        if ent.get("geo_country_short"):
+            node["geo_country_short"] = ent["geo_country_short"]
+        if ent.get("ip_type"):
+            node["ip_type"] = ent["ip_type"]
+        for field in ("is_hosting", "is_mobile", "is_proxy"):
+            if field in ent:
+                node[field] = bool(ent[field])
+        return
+    info = exits_engine.node_info_of(ip)
+    if info:
+        if info.get("isp"):
+            node["owner"] = info["isp"]
+        if info.get("org"):
+            node["as_name"] = info["org"]
+        if info.get("type"):
+            node["ip_type"] = info["type"]
+
+
+def _pool_extra_nodes(known_ids: set[str], ip_cache: dict[str, Any]) -> list[dict[str, Any]]:
+    """configs 目录扫描出的多国长尾节点（与引擎节点池同源同范围）。"""
+    pool_cc = set(getattr(exits_engine, "POOL_COUNTRIES", []) or [])
+    out: list[dict[str, Any]] = []
+    try:
+        names = os.listdir(CONFIG_DIR)
+    except Exception:
+        names = []
+    for name in names:
+        if not name.endswith("_tcp.ovpn"):
+            continue
+        node_id = name[: -len(".ovpn")]
+        if node_id in known_ids:
+            continue
+        parts = node_id.split("_")
+        if len(parts) != 4 or parts[0] not in pool_cc:
+            continue
+        node = _config_node_dict(node_id, with_text=False)
+        if node is None:
+            continue
+        _enrich_synthetic_node(node, ip_cache)
+        known_ids.add(node_id)
+        out.append(node)
+    return out
+
+
+def _apply_probe_overlay(nodes: list[dict[str, Any]], probe_map: dict[str, Any]) -> None:
+    for n in nodes:
+        ent = probe_map.get(str(n.get("id") or ""))
+        if isinstance(ent, dict) and ent:
+            status = ent.get("status")
+            if status == "alive":
+                n["probe_status"] = "available"
+                lat = parse_int(ent.get("latency_ms"))
+                if lat > 0:
+                    n["latency_ms"] = lat
+                if ent.get("ts"):
+                    n["probed_at"] = ent["ts"]
+            elif status == "dead":
+                n["probe_status"] = "unavailable"
+                if ent.get("ts"):
+                    n["probed_at"] = ent["ts"]
+        if not n.get("probe_status"):
+            n["probe_status"] = "not_checked"
+
+
+# 管家与多出口引擎（exits_engine）之间的桥：
+# - 引擎在独立线程启动；面板走 /api/exits/*（会话鉴权）；
+# - 驱动 API 走 /api/v1/*（引擎令牌 + 本机/白名单）。
+# 公网主机名仅用于生成导入行，默认留空由面板用当前域名拼，绝不硬编码生产地址。
+PUBLIC_HOST = os.environ.get("JINDOUYUN_PUBLIC_HOST", "")
+
+
+def _migrate_legacy_config() -> None:
+    """V1 单出口配置迁移为 V2 出口 1 策略（仅引擎配置不存在时执行一次）。"""
+    try:
+        if exits_engine.CONFIG_FILE.exists():
+            return
+        ui_cfg = load_ui_config()
+        exits_engine.BASE_DIR.mkdir(parents=True, exist_ok=True)
+        cfg = exits_engine.default_config()
+        mode = str(ui_cfg.get("routing_mode") or "auto")
+        ip_type = str(ui_cfg.get("routing_ip_type") or "all")
+        pol = {"country": str(ui_cfg.get("force_country") or ""),
+               "ip_type": "residential" if ip_type in ("residential", "home") else ("datacenter" if ip_type in ("datacenter", "dc") else "any"),
+               "mode": "fixed" if mode == "fixed_ip" and ui_cfg.get("fixed_node_id") else "auto",
+               "fixed_node_id": str(ui_cfg.get("fixed_node_id") or "")}
+        if pol["country"] or pol["mode"] == "fixed":
+            cfg["policies"]["1"] = pol
+        exits_engine.CONFIG = cfg
+        exits_engine.save_config()
+        # 老单连接停用，多出口接管代理口
+        if ui_cfg.get("connection_enabled"):
+            ui_cfg["connection_enabled"] = False
+            write_json(DATA_DIR / "ui_auth.json", ui_cfg)
+        print("[迁移] V1 单出口配置已迁移为出口 1 策略，老单连接停用", flush=True)
+    except Exception as exc:
+        print(f"[迁移] 老配置迁移失败（用默认配置继续）：{exc}", flush=True)
+
+
+def _engine_boot() -> None:
+    try:
+        _migrate_legacy_config()
+        exits_engine.start_all()
+        print("[多出口] 子系统已启动", flush=True)
+    except Exception as exc:
+        print(f"[多出口] 子系统启动失败：{exc}", flush=True)
+
+
+def _exit_payload() -> dict[str, Any]:
+    ee = exits_engine
+    with ee.LOCK:
+        exits = [ee.exit_public(e) for e in sorted(ee.EXITS.values(), key=lambda x: x["id"])]
+        for item in exits:
+            e = ee.EXITS[item["id"]]
+            user, pw = ee.effective_proxy_auth(e)
+            item["auth_user"] = user
+            item["auth_mode"] = "own" if ee.exit_proxy_auth(item["id"]) else "shared"
+            item["import_a"] = f"{PUBLIC_HOST}:{item['port']}:{user}:{pw}" if PUBLIC_HOST else f":{item['port']}:{user}:{pw}"
+            item["import_b"] = f"{user}:{pw}@{PUBLIC_HOST}:{item['port']}" if PUBLIC_HOST else f"{user}:{pw}@:{item['port']}"
+        shared_user, _ = ee.proxy_auth_pair()
+        pool = ee.load_node_pool()
+    nodes: list[dict[str, Any]] = []
+    for x in pool:
+        nodes.append({"id": x["id"], "score": x.get("score", -1),
+                      "country": x.get("country", ""), "ip": x.get("ip", ""),
+                      "proto": x.get("proto", "tcp"),
+                      "shared_risk": ee.shared_risk_of(x.get("ip", "")),
+                      "type": ee.node_type_of(x.get("ip", ""))})
+    return {"ok": True, "exits": exits, "nodes": nodes,
+            "exit_count": ee.CONFIG.get("exit_count"), "max_exits": ee.MAX_EXITS,
+            "shared_user": shared_user, "probe": ee.probe_meta()}
+
+
+def exits_panel_get(handler: Any, effective_path: str) -> None:
+    ee = exits_engine
+    try:
+        if effective_path == "/api/exits":
+            handler.send_json(_exit_payload())
+        elif effective_path == "/api/exits/library":
+            handler.send_json({"ok": True, "rows": ee.library_rows(), "meta": ee.LIB_META})
+        else:
+            handler.send_json({"ok": False, "error": "未知接口"}, HTTPStatus.NOT_FOUND)
+    except Exception as exc:
+        handler.send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+def exits_panel_post(handler: Any, effective_path: str) -> None:
+    ee = exits_engine
+    try:
+        payload = handler.read_json_body()
+        n = parse_int(payload.get("exit"))
+        if effective_path == "/api/exits/set_count":
+            done, err = ee.apply_exit_count(parse_int(payload.get("count")))
+            handler.send_json({"ok": done, "error": err or None,
+                               "exit_count": ee.CONFIG.get("exit_count")},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/set_policy":
+            done, msg = ee.apply_exit_policy(n, str(payload.get("country") or ""),
+                                             str(payload.get("ip_type") or "any"))
+            handler.send_json({"ok": done, "message": msg if done else None,
+                               "error": None if done else msg},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/set_mode":
+            done, msg = ee.set_exit_mode(n, str(payload.get("mode") or "auto"))
+            handler.send_json({"ok": done, "message": msg if done else None,
+                               "error": None if done else msg},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/set_fixed":
+            done, msg = ee.set_exit_fixed(n, str(payload.get("node_id") or ""))
+            handler.send_json({"ok": done, "message": msg if done else None,
+                               "error": None if done else msg},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/switch":
+            res = ee.switch_exit(n, str(payload.get("node_id") or ""))
+            with ee.LOCK:
+                e = ee.EXITS.get(n)
+            handler.send_json({"ok": res["ok"], "error": res["error"] or None,
+                               "requested_node": res["requested_node"],
+                               "actual_node": res["actual_node"],
+                               "fallback": res["fallback"],
+                               "exit": ee.exit_public(e) if e else None},
+                              HTTPStatus.OK if res["ok"] else HTTPStatus.BAD_GATEWAY)
+        elif effective_path == "/api/exits/check":
+            with ee.LOCK:
+                e = ee.EXITS.get(n)
+            if e is None:
+                handler.send_json({"ok": False, "error": f"出口 {n} 不存在"}, HTTPStatus.NOT_FOUND)
+                return
+            handler.send_json({"ok": True, "result": ee.manual_check_exit(e)})
+        elif effective_path == "/api/exits/set_auth":
+            done, err = ee.set_proxy_auth(str(payload.get("user") or ""),
+                                          str(payload.get("pass") or ""))
+            handler.send_json({"ok": done, "error": err or None},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/set_auth_exit":
+            done, err = ee.set_exit_proxy_auth(n, str(payload.get("user") or ""),
+                                               str(payload.get("pass") or ""))
+            handler.send_json({"ok": done, "error": err or None},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/clear_auth_exit":
+            done, err = ee.clear_exit_proxy_auth(n)
+            handler.send_json({"ok": done, "error": err or None},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+        elif effective_path == "/api/exits/library_check":
+            threading.Thread(target=ee.library_batch_check,
+                             args=(str(payload.get("country") or ""),
+                                   str(payload.get("ip_type") or "any")),
+                             daemon=True).start()
+            handler.send_json({"ok": True, "message": "批量检测已触发"})
+        elif effective_path == "/api/exits/start":
+            done, err = ee.start_exit(n)
+            handler.send_json({"ok": done, "error": err or None},
+                              HTTPStatus.OK if done else HTTPStatus.BAD_GATEWAY)
+        elif effective_path == "/api/exits/stop":
+            ee.stop_exit(n)
+            handler.send_json({"ok": True})
+        else:
+            handler.send_json({"ok": False, "error": "未知接口"}, HTTPStatus.NOT_FOUND)
+    except Exception as exc:
+        handler.send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+def v1_dispatch(handler: Any, method: str) -> None:
+    """驱动 API（与新版同形）：令牌鉴权 + 仅本机/白名单。"""
+    ee = exits_engine
+    path = urllib.parse.urlsplit(handler.path).path
+    if not ee.api_client_allowed(handler.client_address[0]):
+        handler.send_json({"ok": False, "error": f"来源 {handler.client_address[0]} 不在白名单（仅本机/白名单可访问）"}, HTTPStatus.FORBIDDEN)
+        return
+    auth = handler.headers.get("Authorization") or ""
+    if not auth.startswith("Bearer ") or auth[7:].strip() != ee.API_TOKEN:
+        handler.send_json({"ok": False, "error": "缺少或错误的 API 令牌"}, HTTPStatus.UNAUTHORIZED)
+        return
+    try:
+        if method == "GET":
+            if path == "/api/v1/exits":
+                with ee.LOCK:
+                    data = [ee.exit_public(e) for e in sorted(ee.EXITS.values(), key=lambda x: x["id"])]
+                handler.send_json({"ok": True, "exits": data, "exit_count": ee.CONFIG.get("exit_count")})
+                return
+            if path == "/api/v1/nodes":
+                pool = ee.load_node_pool()
+                quota: dict[str, int] = {}
+                out_nodes: list[dict[str, Any]] = []
+                for x in pool:
+                    cc = x.get("country", "")
+                    if quota.get(cc, 0) >= 20:
+                        continue
+                    quota[cc] = quota.get(cc, 0) + 1
+                    out_nodes.append(x)
+                handler.send_json({"ok": True, "nodes": out_nodes,
+                                   "total": len(pool), "total_jp_tcp": len(pool)})
+                return
+            if path == "/api/v1/status":
+                handler.send_json({"ok": True, "memory": ee.memory_info(),
+                                   "exit_count": ee.CONFIG.get("exit_count"),
+                                   "max_exits": ee.MAX_EXITS,
+                                   "default_exits": ee.DEFAULT_EXITS})
+                return
+            m = re.fullmatch(r"/api/v1/exits/(\d+)/ip", path)
+            if m:
+                n = int(m.group(1))
+                with ee.LOCK:
+                    e = ee.EXITS.get(n)
+                if e is None:
+                    handler.send_json({"ok": False, "error": f"出口 {n} 不存在"}, HTTPStatus.NOT_FOUND)
+                    return
+                ip = ee.check_exit_ip(e)
+                if ip:
+                    with ee.LOCK:
+                        e["exit_ip"] = ip
+                        e["last_ip_check"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    ee.save_state()
+                handler.send_json({"ok": True, "exit_id": n, "exit_ip": ip,
+                                   "node_ip": e.get("node_ip", ""),
+                                   "match": bool(ip) and ip == e.get("node_ip", "")})
+                return
+        else:  # POST
+            body = handler.read_json_body()
+            m = re.fullmatch(r"/api/v1/exits/(\d+)/switch", path)
+            if m:
+                n = int(m.group(1))
+                node_id = str(body.get("node_id") or "")
+                if not node_id:
+                    handler.send_json({"ok": False, "error": "缺少 node_id"}, HTTPStatus.BAD_REQUEST)
+                    return
+                res = ee.switch_exit(n, node_id)
+                with ee.LOCK:
+                    e = ee.EXITS.get(n)
+                handler.send_json({"ok": res["ok"], "exit": ee.exit_public(e) if e else None,
+                                   "error": res["error"] or None,
+                                   "requested_node": res["requested_node"],
+                                   "actual_node": res["actual_node"],
+                                   "fallback": res["fallback"]},
+                                  HTTPStatus.OK if res["ok"] else HTTPStatus.BAD_GATEWAY)
+                return
+            if path == "/api/v1/exits/count":
+                done, err = ee.apply_exit_count(parse_int(body.get("count")))
+                handler.send_json({"ok": done, "exit_count": ee.CONFIG.get("exit_count"),
+                                   "error": err or None},
+                                  HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
+                return
+        handler.send_json({"ok": False, "error": "未知接口"}, HTTPStatus.NOT_FOUND)
+    except Exception as exc:
+        handler.send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
 def main() -> None:
     ensure_dirs()
     kill_existing_openvpn_processes()
@@ -8276,14 +6769,20 @@ def main() -> None:
             "blacklisted_nodes": 0,
         },
     )
-    threading.Thread(target=proxy_server.start_proxy_server, args=(LOCAL_PROXY_HOST, LOCAL_PROXY_PORT), daemon=True).start()
-    
+    # V2：老单连接默认停用（多出口引擎接管 7928 起的代理口）；
+    # 仅当旧配置显式 connection_enabled=true 且未迁移时才启动老网关。
+    _legacy_enabled = bool(load_ui_config().get("connection_enabled", False))
+    if _legacy_enabled:
+        threading.Thread(target=proxy_server.start_proxy_server, args=(LOCAL_PROXY_HOST, LOCAL_PROXY_PORT), daemon=True).start()
+    else:
+        print("[网关] 老单连接停用，代理口由多出口引擎监听", flush=True)
+
     # Wait for the gateway to officially start
     print("[网关] 正在启动代理网关...", flush=True)
     gateway_ready = False
     is_ipv6 = ":" in LOCAL_PROXY_HOST
     af = socket.AF_INET6 if is_ipv6 else socket.AF_INET
-    for _ in range(30):
+    for _ in range(30 if _legacy_enabled else 0):
         s = None
         try:
             s = socket.socket(af, socket.SOCK_STREAM)
@@ -8321,6 +6820,11 @@ def main() -> None:
     else:
         print("[警告] 代理网关启动超时，继续执行脚本...", flush=True)
 
+    try:
+        exits_engine.PROBE_CONCURRENCY = bounded_int(load_ui_config().get("probe_concurrency"), 3, 1, 10)
+    except Exception:
+        pass
+    threading.Thread(target=_engine_boot, daemon=True).start()
     threading.Thread(target=collector_loop, daemon=True).start()
     threading.Thread(target=ip_enrichment_loop, daemon=True).start()
     threading.Thread(target=background_proxy_checker, daemon=True).start()

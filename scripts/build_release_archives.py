@@ -19,6 +19,8 @@ RELEASE_FILES = [
     "vpn_utils.py",
     "proxy_server.py",
     "snapshot_utils.py",
+    "exits_engine.py",
+    "proxy_server_multi.py",
     "Dockerfile",
     "compose.yaml",
 ]

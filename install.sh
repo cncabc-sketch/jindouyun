@@ -211,7 +211,7 @@ def get_app_version():
 def load_ui_cfg():
     import json
     path = "/opt/aimilivpn/vpngate_data/ui_auth.json"
-    cfg = {"host": "::", "port": 8787, "secret_path": "EJsW2EeBo9lY", "password": ""}
+    cfg = {"host": "::", "port": 8787, "secret_path": "", "password": ""}
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -389,7 +389,7 @@ def print_line(text=""):
 def print_status():
     cfg = load_ui_cfg()
     ui_port = cfg.get("port", 8787)
-    secret_path = cfg.get("secret_path", "EJsW2EeBo9lY")
+    secret_path = cfg.get("secret_path", "")
     proxy_port = cfg.get("proxy_port", 7928)
     state = load_state()
     is_connecting = state.get("is_connecting", False)
@@ -831,7 +831,7 @@ def get_status_state():
     proxy_port = cfg.get("proxy_port", 7928)
     return (
         cfg.get("port", 8787),
-        cfg.get("secret_path", "EJsW2EeBo9lY"),
+        cfg.get("secret_path", ""),
         cfg.get("username", "未配置"),
         cfg.get("password", ""),
         cfg.get("host", "0.0.0.0"),
@@ -1179,14 +1179,14 @@ if [ -z "$ACTIVE_ID" ]; then
     echo -e "  -> ${YELLOW}[加载超时]${PLAIN} 首次节点获取或连接超时，将在后台继续尝试..."
 fi
 
-SECRET_PATH="EJsW2EeBo9lY"
+SECRET_PATH=""
 USERNAME="未配置"
 PASSWORD="未配置"
 UI_PORT=8787
 PROXY_PORT=7928
 AUTH_FILE="${INSTALL_DIR}/vpngate_data/ui_auth.json"
 if [ -f "$AUTH_FILE" ]; then
-    SECRET_PATH=$(python3 -c "import json; print(json.load(open('$AUTH_FILE')).get('secret_path', 'EJsW2EeBo9lY'))" 2>/dev/null || echo "EJsW2EeBo9lY")
+    SECRET_PATH=$(python3 -c "import json; print(json.load(open('$AUTH_FILE')).get('secret_path', ''))" 2>/dev/null || echo "")
     USERNAME=$(python3 -c "import json; print(json.load(open('$AUTH_FILE')).get('username', '未配置'))" 2>/dev/null || echo "未配置")
     PASSWORD=$(python3 -c "import json; print(json.load(open('$AUTH_FILE')).get('password', '未配置'))" 2>/dev/null || echo "未配置")
     UI_PORT=$(python3 -c "import json; print(json.load(open('$AUTH_FILE')).get('port', 8787))" 2>/dev/null || echo "8787")
@@ -1211,7 +1211,9 @@ if [ -n "$PUBLIC_IPV6" ]; then
 fi
 echo -e "  * 网页管理账号:  ${YELLOW}${USERNAME}${PLAIN}"
 echo -e "  * 网页管理密码:  ${YELLOW}${PASSWORD}${PLAIN}"
-echo -e "  * HTTP/SOCKS5 代理端口:  ${BLUE}http://127.0.0.1:${PROXY_PORT}/${PLAIN}"
+echo -e "  * 多出口代理口:    ${BLUE}${PUBLIC_IP}:7928-7935${PLAIN}（默认开 4 个、最多 8 个，账号密码在面板出口卡查看）"
+echo -e "  * 安全组提醒:      云厂商安全组放行 ${YELLOW}${UI_PORT}${PLAIN} 与 ${YELLOW}7928-7935${PLAIN}（TCP）"
+echo -e "  * 驱动 API 令牌:   ${YELLOW}${INSTALL_DIR}/vpngate_data/engine/api_token${PLAIN}（首次启动生成）"
 echo -e " --------------------------------------------------------"
 echo -e "  * 快速状态指令:   ${YELLOW}ml status${PLAIN}  或  ${YELLOW}ml${PLAIN}"
 echo -e "  * 查看实时日志:   ${YELLOW}ml logs${PLAIN}"
