@@ -47,6 +47,35 @@ class V2EngineTests(unittest.TestCase):
                 self.assertIn(ee.shared_risk_of("1.2.3.4"), ("mid", "high"))
                 self.assertEqual(ee.shared_risk_of("9.9.9.9"), "unknown")
 
+    def test_purity_cache_memory_hit_and_refresh(self):
+        """回归：shared_risk_of 不得每节点重读重解析纯净度缓存
+        （/api/exits 约16秒根因）；文件变更后自动刷新，口径不变。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            cache_file = data / "purity_cache.json"
+            cache_file.write_text(json.dumps({
+                "1.1.1.1": {"score": 98, "proxy": False},
+                "2.2.2.2": {"score": 85, "proxy": False},
+                "3.3.3.3": {"score": 50, "proxy": True},
+            }))
+            with mock.patch.object(ee, "DATA_DIR", data):
+                self.assertEqual(ee.shared_risk_of("1.1.1.1"), "low")
+                self.assertEqual(ee.shared_risk_of("2.2.2.2"), "mid")
+                self.assertEqual(ee.shared_risk_of("3.3.3.3"), "high")
+                # 缓存命中：文件未变时不再解析
+                with mock.patch.object(ee.json, "loads",
+                                       wraps=json.loads) as loads:
+                    for _ in range(50):
+                        ee.shared_risk_of("1.1.1.1")
+                    loads.assert_not_called()
+                # 文件变更（新检测写入）后读到新值
+                cache_file.write_text(json.dumps({
+                    "1.1.1.1": {"score": 40, "proxy": True},
+                }))
+                os.utime(cache_file, ns=(0, 10**18))
+                self.assertEqual(ee.shared_risk_of("1.1.1.1"), "high")
+                self.assertEqual(ee.shared_risk_of("2.2.2.2"), "unknown")
+
     def test_no_production_hardcoding(self):
         root = Path(__file__).resolve().parent.parent
         for name in ("vpngate_manager.py", "exits_engine.py", "proxy_server_multi.py"):

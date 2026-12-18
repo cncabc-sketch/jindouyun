@@ -624,11 +624,39 @@ def probe_loop() -> None:
             time.sleep(1)
 
 
-def load_node_pool(apply_probe_filter: bool = True) -> list[dict]:
+_PURITY_CACHE_LOCK = threading.Lock()
+_PURITY_CACHE: dict = {}
+_PURITY_CACHE_KEY: tuple | None = None  # (path, mtime_ns, size)
+
+
+def purity_cache() -> dict:
+    """纯净度缓存内存版：文件未变不重读重解析。
+
+    shared_risk_of 对池内每节点调用，旧实现每节点重读整个
+    purity_cache.json，池子越大 /api/exits 越慢（韩国机实测约16秒）。
+    按 (路径, mtime_ns, 大小) 判变，新检测写入后自动重读；口径不变。
+    返回的 dict 只读使用，调用方不得修改。"""
+    global _PURITY_CACHE, _PURITY_CACHE_KEY
+    path = DATA_DIR / "purity_cache.json"
     try:
-        purity = json.loads((DATA_DIR / "purity_cache.json").read_text())
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
     except Exception:
-        purity = {}
+        return {}
+    with _PURITY_CACHE_LOCK:
+        if key == _PURITY_CACHE_KEY:
+            return _PURITY_CACHE
+        try:
+            data = json.loads(path.read_text())
+        except Exception:
+            return {}
+        _PURITY_CACHE = data if isinstance(data, dict) else {}
+        _PURITY_CACHE_KEY = key
+        return _PURITY_CACHE
+
+
+def load_node_pool(apply_probe_filter: bool = True) -> list[dict]:
+    purity = purity_cache()
     prod_active = ""  # 正式版：本管家即唯一管家，无需再避让其他管家的在用节点
 
     def score_of(ip: str) -> int:
@@ -1267,10 +1295,7 @@ def shared_risk_of(ip: str) -> str:
     未检测过返回 unknown，UI 明示为估算、不冒充实测。"""
     if not ip:
         return "unknown"
-    try:
-        purity = json.loads((DATA_DIR / "purity_cache.json").read_text())
-    except Exception:
-        return "unknown"
+    purity = purity_cache()
     ent = purity.get(ip) if isinstance(purity, dict) else None
     if not isinstance(ent, dict) or ent.get("score") is None:
         return "unknown"
