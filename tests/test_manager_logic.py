@@ -1469,5 +1469,11 @@ class ProbeBudgetTests(unittest.TestCase):
         self.assertEqual(0, budget.in_use())
 
 
+class PickerDefaultCountryTests(unittest.TestCase):
+    def test_open_picker_defaults_to_locked_country(self) -> None:
+        html = manager.HTML_PAGE if hasattr(manager, "HTML_PAGE") else Path(manager.__file__).read_text(encoding="utf-8")
+        self.assertIn('modeValue(e) === "region" ? pol.country : e.country', html)
+        self.assertIn('sel.value = cc;', html)
+
 if __name__ == "__main__":
     unittest.main()

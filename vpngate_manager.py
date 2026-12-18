@@ -4766,6 +4766,18 @@ let pickerExit = null, pickedNode = "";
 function openPicker(exitId){
   pickerExit = exitId; pickedNode = "";
   $("pickerTitle").textContent = "出口 " + exitId + " · 挑 IP";
+  /* 国家筛选默认带入该出口锁定的国家（固定地区取 policy.country；
+     自动/固定 IP 取当前节点国家），免得锁了英国打开还是上次的日本 */
+  const e = findExit(exitId) || {};
+  const pol = e.policy || {};
+  const cc = String((modeValue(e) === "region" ? pol.country : e.country) || "").toUpperCase();
+  const sel = $("pCountry");
+  if(cc && ![...sel.options].some(o => o.value === cc)){
+    const o = document.createElement("option");
+    o.value = cc; o.textContent = cc + " " + ccName(cc);
+    sel.appendChild(o);
+  }
+  sel.value = cc;
   renderPicker();
   $("pickerMask").classList.add("show");
 }
