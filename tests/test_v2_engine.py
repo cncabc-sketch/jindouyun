@@ -55,5 +55,84 @@ class V2EngineTests(unittest.TestCase):
             self.assertNotIn("aimilivpn-merge", text, name)
 
 
+
+class ApplyExitCountWithFailedExitTests(unittest.TestCase):
+    """回归：单个 failed 出口不得堵住扩口/缩口（2026-12-18 悉尼补测发现）。"""
+
+    def setUp(self):
+        self._saved_exits = ee.EXITS
+        self._saved_config = ee.CONFIG
+        ee.EXITS = {}
+        for i in range(1, 5):
+            e = ee.new_exit(i)
+            e["status"] = "failed" if i == 3 else "online"
+            ee.EXITS[i] = e
+        ee.CONFIG = {"exit_count": 4, "nodes": {}, "policies": {}}
+
+    def tearDown(self):
+        ee.EXITS = self._saved_exits
+        ee.CONFIG = self._saved_config
+
+    def _fake_start(self, fail_ids):
+        def start(n, node_id=None, **kw):
+            e = ee.EXITS.get(n)
+            if e is None:
+                e = ee.new_exit(n)
+                ee.EXITS[n] = e
+            if n in fail_ids:
+                e["status"] = "failed"
+                e["fail_reason"] = "同国无可用候选（测试）"
+                return False, e["fail_reason"]
+            e["status"] = "online"
+            return True, ""
+        return start
+
+    def _run(self, count, fail_ids):
+        with mock.patch.object(ee, "start_exit", side_effect=self._fake_start(fail_ids)), \
+             mock.patch.object(ee, "stop_exit",
+                               side_effect=lambda n: ee.EXITS[n].update(status="stopped")), \
+             mock.patch.object(ee, "memory_guard_ok", return_value=(True, "")), \
+             mock.patch.object(ee, "save_config"), \
+             mock.patch.object(ee, "save_state"):
+            return ee.apply_exit_count(count)
+
+    def test_expand_with_failed_exit_succeeds(self):
+        ok, msg = self._run(8, fail_ids={3})
+        self.assertTrue(ok)
+        self.assertEqual(ee.CONFIG["exit_count"], 8)
+        for i in (5, 6, 7, 8):
+            self.assertEqual(ee.EXITS[i]["status"], "online")
+        # failed 口状态保留并登记退避重试
+        self.assertEqual(ee.EXITS[3]["status"], "failed")
+        self.assertGreater(ee.EXITS[3]["next_retry_at"], 0)
+        # 警告串区分「扩口成功但某口仍 failed」
+        self.assertIn("口数已调整为 8", msg)
+        self.assertIn("出口 3 仍 failed", msg)
+
+    def test_expand_new_exit_failure_does_not_abort(self):
+        ok, msg = self._run(8, fail_ids={3, 6})
+        self.assertTrue(ok)
+        self.assertEqual(ee.CONFIG["exit_count"], 8)
+        self.assertEqual(ee.EXITS[6]["status"], "failed")
+        self.assertEqual(ee.EXITS[8]["status"], "online")
+        self.assertIn("新出口 6", msg)
+
+    def test_shrink_with_failed_exit_succeeds(self):
+        ok, msg = self._run(2, fail_ids={3})
+        self.assertTrue(ok)
+        self.assertEqual(ee.CONFIG["exit_count"], 2)
+        self.assertEqual(ee.EXITS[1]["status"], "online")
+        self.assertEqual(ee.EXITS[2]["status"], "online")
+        self.assertEqual(ee.EXITS[3]["status"], "stopped")
+        self.assertEqual(ee.EXITS[4]["status"], "stopped")
+
+    def test_shrink_keeps_failed_exit_below_target(self):
+        # 缩到 3：failed 的 3 号口保留、状态不变，只关 4 号口
+        ok, msg = self._run(3, fail_ids={3})
+        self.assertTrue(ok)
+        self.assertEqual(ee.CONFIG["exit_count"], 3)
+        self.assertEqual(ee.EXITS[3]["status"], "failed")
+        self.assertEqual(ee.EXITS[4]["status"], "stopped")
+
 if __name__ == "__main__":
     unittest.main()

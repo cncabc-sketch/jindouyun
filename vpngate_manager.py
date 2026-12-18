@@ -4924,8 +4924,8 @@ $("exitCountSel").addEventListener("change", async ev => {
   const count = Number(ev.target.value);
   ev.target.disabled = true;
   try{
-    await api("./api/exits/set_count", {body:{count}, timeout:90000});
-    toast("已切换为 " + count + " 个出口，节点池的切换菜单会自动跟随");
+    const d = await api("./api/exits/set_count", {body:{count}, timeout:90000});
+    toast(d.warning || ("已切换为 " + count + " 个出口，节点池的切换菜单会自动跟随"));
     await loadExits(true);
   }catch(err){
     toast("调整出口数量失败：" + err.message);
@@ -6586,7 +6586,9 @@ def exits_panel_post(handler: Any, effective_path: str) -> None:
         n = parse_int(payload.get("exit"))
         if effective_path == "/api/exits/set_count":
             done, err = ee.apply_exit_count(parse_int(payload.get("count")))
-            handler.send_json({"ok": done, "error": err or None,
+            handler.send_json({"ok": done,
+                               "error": None if done else (err or None),
+                               "warning": err if done and err else None,
                                "exit_count": ee.CONFIG.get("exit_count")},
                               HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
         elif effective_path == "/api/exits/set_policy":
@@ -6731,7 +6733,8 @@ def v1_dispatch(handler: Any, method: str) -> None:
             if path == "/api/v1/exits/count":
                 done, err = ee.apply_exit_count(parse_int(body.get("count")))
                 handler.send_json({"ok": done, "exit_count": ee.CONFIG.get("exit_count"),
-                                   "error": err or None},
+                                   "error": None if done else (err or None),
+                                   "warning": err if done and err else None},
                                   HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
                 return
         handler.send_json({"ok": False, "error": "未知接口"}, HTTPStatus.NOT_FOUND)

@@ -1734,59 +1734,71 @@ def apply_exit_policy(n: int, country: str, ip_type: str) -> tuple[bool, str]:
 
 
 def apply_exit_count(n: int) -> tuple[bool, str]:
-    """口数设置：保存即生效，不重启服务。1 号口不可关闭（n>=1）。"""
+    """口数设置：保存即生效，不重启服务。1 号口不可关闭（n>=1）。
+
+    单个 failed 出口重试失败、新口启动失败都不得中止整单：口数照常
+    落盘，失败口保持 failed 并登记退避、由看门狗后台继续重试；
+    返回 (True, 警告串) 与整单失败 (False, 原因) 明确区分。"""
     if n < 1:
         return False, "1 号出口不可关闭：口数最小为 1"
     if n > MAX_EXITS:
         return False, f"口数上限为 {MAX_EXITS}"
     with LOCK:
-        current = sorted(EXITS.keys())
-        live = [i for i in current if EXITS[i]["status"] in ("online", "starting", "switching", "failed")]
+        live = sorted(i for i in EXITS
+                      if EXITS[i]["status"] in ("online", "starting",
+                                                "switching", "failed"))
         target = n
-        # 先重试已失败的出口（重新自动挑节点，不死守坏节点），再补新口；
-        # 仅当目标口数不少于现有口数时重试，缩口时直接关停失败口
-        if target >= len(live):
-            for fid in sorted(live):
-                if EXITS[fid]["status"] == "failed":
-                    pin = CONFIG.get("nodes", {}).get(str(fid))
-                    _pol_f = exit_policy(fid)
-                    ok_f, err_f = start_exit(
-                        fid, None,
-                        country=(node_country(pin)
-                                 if pin and not _pol_f["country"] else None))
-                    if not ok_f:
-                        return False, f"出口 {fid} 重试失败：{err_f}"
-                    live = [i for i in current if EXITS[i]["status"] in ("online", "starting", "switching", "failed")]
+        warnings: list[str] = []
         if target > len(live):
-            add = target - len(live)
-            log(f"[口数] 目标 {target} 口，现有 {len(live)} 口，新增 {add} 口")
-            ok, reason = memory_guard_ok(add)
+            ok, reason = memory_guard_ok(target - len(live))
             if not ok:
                 log(f"[口数] 内存护栏拒绝：{reason}")
                 return False, reason
-            next_id = (max(live) if live else 0) + 1
-            for new_id in range(next_id, next_id + add):
-                if new_id > MAX_EXITS:
-                    return False, f"口数上限为 {MAX_EXITS}"
+        # 先重试已失败的出口（重新自动挑节点，不死守坏节点），再补新口；
+        # 仅当目标口数不少于现有口数时重试，缩口时直接关停高位口。
+        # 重试失败只记警告、保持 failed 退避重试，不阻断扩口。
+        if target >= len(live):
+            for fid in list(live):
+                if EXITS[fid]["status"] != "failed":
+                    continue
+                pin = CONFIG.get("nodes", {}).get(str(fid))
+                _pol_f = exit_policy(fid)
+                ok_f, err_f = start_exit(
+                    fid, None,
+                    country=(node_country(pin)
+                             if pin and not _pol_f["country"] else None))
+                if not ok_f:
+                    _schedule_retry(EXITS[fid], time.time())
+                    warnings.append(f"出口 {fid} 仍 failed（{err_f}），"
+                                    f"已转入后台退避重试")
+                    log(f"[口数] 出口 {fid} 重试失败不阻断扩口：{err_f}")
+        if target > len(live):
+            add = target - len(live)
+            log(f"[口数] 目标 {target} 口，现有 {len(live)} 口，新增 {add} 口")
+            # 新口编号优先补空缺（现有编号可能不连续），不越上限
+            new_ids = [i for i in range(1, MAX_EXITS + 1)
+                       if i not in live][:add]
+            for new_id in new_ids:
                 cfg_node = CONFIG.get("nodes", {}).get(str(new_id))
                 ok2, err2 = start_exit(new_id, cfg_node)
                 if not ok2:
-                    return False, f"出口 {new_id} 启动失败：{err2}"
+                    _schedule_retry(EXITS[new_id], time.time())
+                    warnings.append(f"新出口 {new_id} 启动失败仍 failed"
+                                    f"（{err2}），已转入后台退避重试")
+                    log(f"[口数] 新出口 {new_id} 启动失败不阻断整单：{err2}")
         elif target < len(live):
-            for rid in sorted(live, reverse=True):
-                if len([i for i in live if i <= rid]) <= target:
-                    break
+            while len(live) > target:
+                rid = max(live)
                 if rid == 1:
-                    continue  # 1 号口永不关闭
+                    break  # 1 号口永不关闭
                 stop_exit(rid)
                 live.remove(rid)
-                if len(live) <= target:
-                    break
         CONFIG["exit_count"] = n
         save_config()
         save_state()
+        if warnings:
+            return True, (f"口数已调整为 {n}，但" + "；".join(warnings))
         return True, ""
-
 
 def _schedule_retry(e: dict, now: float) -> float:
     """登记一次重试失败并算下次重试时间：指数退避 90→180→360→720→900（封顶）。"""
