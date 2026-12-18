@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import csv
+import hashlib
 import json
 import os
 import queue
@@ -674,8 +675,9 @@ def load_ui_config() -> dict[str, Any]:
         if not config.get("password"):
             config["password"] = generate_random_password()
             updated = True
-        # 安全后缀：为空或仍是上游公开默认值时，轮换为随机值（V2 安全修复）
-        if not config.get("secret_path") or config.get("secret_path") == "EJsW2EeBo9lY":
+        # 安全后缀：为空或仍是上游公开默认值时，轮换为随机值（V2 安全修复；默认值只存哈希比对，不留明文）
+        _sp = config.get("secret_path") or ""
+        if not _sp or hashlib.sha256(_sp.encode("utf-8")).hexdigest() == "09187294ac0617a7664dd141e508ba4203b2a892caa3ec5f9e18ba30793d2d03":
             config["secret_path"] = generate_random_password()
             updated = True
 
