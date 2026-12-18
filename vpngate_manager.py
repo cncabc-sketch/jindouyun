@@ -4000,6 +4000,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
         <option value="score">纯净度优先</option><option value="lat">延迟优先</option>
       </select>
       <input type="search" id="pQ" placeholder="搜索 IP / 节点 ID…">
+      <button class="btn gold sm" id="btnPickerPurity" type="button">🔥 测纯净度</button>
     </div>
     <div id="pickerList" style="max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:9px;margin-bottom:18px"></div>
     <div class="row">
@@ -4759,6 +4760,33 @@ function renderPicker(){
   $("pickerList").querySelectorAll('input[name="pick"]').forEach(r =>
     r.addEventListener("change", () => { pickedNode = r.value; renderPicker(); }));
 }
+async function checkPickerPurity(btn){
+  /* 只测当前筛选里显示出来且未测的节点；已测的走后端缓存，不重复消耗额度 */
+  const ids = pickerRows().slice(0, 100)
+    .filter(n => typeof n.score !== "number" || n.score < 0)
+    .map(n => n.id).filter(Boolean);
+  if(!ids.length){ toast("当前列表没有未测节点，纯净度都测过了"); return; }
+  await busy(btn, "检测中…", async () => {
+    let done = 0, quota = false;
+    /* 后端单次上限 20 个，分批串行 */
+    for(let i = 0; i < ids.length && !quota; i += 20){
+      const d = await api("./api/check_purity", {body:{ids: ids.slice(i, i+20)}, timeout:180000});
+      const results = d.results || {};
+      POOL.forEach(n => {
+        const r = results[n.id];
+        if(r && typeof r.score === "number") n.score = r.score;
+      });
+      done += Object.values(results).filter(r => r && typeof r.score === "number").length;
+      quota = !!d.quota_exceeded;
+      renderPicker();
+    }
+    $("pSort").value = "score";
+    renderPicker();
+    toast(quota
+      ? "今日纯净度检测额度已用完，已测 " + done + " 个，剩下的明天再测"
+      : "纯净度检测完成：" + done + " 个节点已出分，已按纯净度优先排序 ✅");
+  }).catch(err => toast("测纯净度失败：" + err.message));
+}
 async function confirmPicker(btn){
   if(!pickedNode){ toast("先选一个 IP 再钉"); return; }
   await busy(btn, "切换中…", async () => {
@@ -5022,6 +5050,7 @@ document.addEventListener("keydown", ev => {
 ["pCountry","pType","pSort","pQ"].forEach(id =>
   $(id).addEventListener("input", renderPicker));
 $("btnConfirmPicker").addEventListener("click", ev => confirmPicker(ev.currentTarget));
+$("btnPickerPurity").addEventListener("click", ev => checkPickerPurity(ev.currentTarget));
 $("btnConfirmCountry").addEventListener("click", ev => confirmCountry(ev.currentTarget));
 
 /* 单口账号 */

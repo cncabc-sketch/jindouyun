@@ -751,6 +751,10 @@ class ManagerLogicTests(unittest.TestCase):
         self.assertIn('切到出口', manager.INDEX_HTML)
         self.assertIn('id="fCountry"', manager.INDEX_HTML)
         self.assertIn('批量检测本页', manager.INDEX_HTML)
+        self.assertIn('id="btnPickerPurity"', manager.INDEX_HTML)
+        self.assertIn('测纯净度', manager.INDEX_HTML)
+        self.assertIn('async function checkPickerPurity', manager.INDEX_HTML)
+        self.assertIn('当前列表没有未测节点', manager.INDEX_HTML)
 
     def test_web_dashboard_has_browser_freeze_safeguards(self) -> None:
         self.assertNotIn("backdrop-filter", manager.LOGIN_HTML)
