@@ -1475,5 +1475,21 @@ class PickerDefaultCountryTests(unittest.TestCase):
         self.assertIn('modeValue(e) === "region" ? pol.country : e.country', html)
         self.assertIn('sel.value = cc;', html)
 
+class SidebarNavEntryTests(unittest.TestCase):
+    def test_sidebar_feedback_tutorial_and_update_entries(self) -> None:
+        html = manager.INDEX_HTML
+        self.assertIn('<a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">💬 反馈信息</a>', html)
+        self.assertIn('<a href="https://www.youtube.com/@bajiegekeji" target="_blank" rel="noopener">▶️ 视频教程</a>', html)
+        self.assertIn('<button id="btnNavCheckUpdate">🔄 更新检查</button>', html)
+        # 更新检查复用同一函数，只查询不自动升级
+        self.assertIn('$("btnCheckUpdate").addEventListener("click", ev => checkUpdate(ev.currentTarget));', html)
+        self.assertIn('$("btnNavCheckUpdate").addEventListener("click", ev => checkUpdate(ev.currentTarget));', html)
+        # 旧侧边栏底部三链接已删，GitHub 只保留页脚一处
+        self.assertNotIn('class="links"', html)
+        self.assertEqual(1, html.count("https://github.com/cncabc-sketch/jindouyun"))
+        # 导航点击绑定只认 data-page，更新检查按钮不会误触发切页
+        self.assertIn('#nav button[data-page]', html)
+
+
 if __name__ == "__main__":
     unittest.main()
