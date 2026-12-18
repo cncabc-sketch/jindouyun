@@ -134,5 +134,21 @@ class ApplyExitCountWithFailedExitTests(unittest.TestCase):
         self.assertEqual(ee.EXITS[3]["status"], "failed")
         self.assertEqual(ee.EXITS[4]["status"], "stopped")
 
+class ServerLoadTests(unittest.TestCase):
+    def test_server_load_shape_and_cache(self):
+        ee._LOAD_CACHE["data"] = None
+        d = ee.server_load()
+        self.assertEqual(len(d["load"]), 3)
+        self.assertGreaterEqual(d["cpu_count"], 1)
+        self.assertGreater(d["mem_total_mb"], 0)
+        self.assertEqual(d["mem_used_mb"],
+                         max(0, d["mem_total_mb"] - d["mem_available_mb"]))
+        self.assertGreater(d["disk_total_gb"], 0)
+        self.assertGreaterEqual(d["disk_used_gb"], 0)
+        self.assertGreater(d["uptime_sec"], 0)
+        # 5 秒内走缓存，同一对象
+        self.assertIs(ee.server_load(), d)
+
+
 if __name__ == "__main__":
     unittest.main()

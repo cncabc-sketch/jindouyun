@@ -198,6 +198,43 @@ def memory_info() -> dict:
     return mem
 
 
+_LOAD_CACHE: dict = {"ts": 0.0, "data": None}
+
+
+def server_load() -> dict:
+    """服务器负载（面板总览用）：只读 /proc + statvfs，5 秒缓存，不拖慢面板。"""
+    now = time.time()
+    if _LOAD_CACHE["data"] is not None and now - _LOAD_CACHE["ts"] < 5:
+        return _LOAD_CACHE["data"]
+    data: dict = {}
+    try:
+        l1, l5, l15 = os.getloadavg()
+        data["load"] = [round(l1, 2), round(l5, 2), round(l15, 2)]
+    except Exception:
+        data["load"] = None
+    data["cpu_count"] = os.cpu_count() or 1
+    mem = memory_info()
+    total = mem.get("total_mb", 0)
+    avail = mem.get("available_mb", 0)
+    data["mem_total_mb"] = total
+    data["mem_available_mb"] = avail
+    data["mem_used_mb"] = max(0, total - avail) if total else 0
+    try:
+        du = shutil.disk_usage("/")
+        data["disk_total_gb"] = round(du.total / 1073741824, 1)
+        data["disk_used_gb"] = round(du.used / 1073741824, 1)
+        data["disk_free_gb"] = round(du.free / 1073741824, 1)
+    except Exception:
+        data["disk_total_gb"] = data["disk_used_gb"] = data["disk_free_gb"] = None
+    try:
+        data["uptime_sec"] = int(float(Path("/proc/uptime").read_text().split()[0]))
+    except Exception:
+        data["uptime_sec"] = None
+    _LOAD_CACHE["ts"] = now
+    _LOAD_CACHE["data"] = data
+    return data
+
+
 def memory_guard_ok(additional_exits: int) -> tuple[bool, str]:
     """新增出口前的内存护栏：每口要求 mem_reserve_mb 可用内存。"""
     if additional_exits <= 0:

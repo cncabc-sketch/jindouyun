@@ -3599,6 +3599,17 @@ a{color:var(--gold)}
 .stat .v{font-size:30px;font-weight:800;margin-top:6px}
 .stat .v small{font-size:14px;color:var(--muted);font-weight:500}
 .stat .d{font-size:12px;margin-top:5px;color:var(--muted);line-height:1.5}
+.loadbar{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;
+  background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);
+  border-radius:var(--radius);padding:14px 20px;margin-bottom:22px}
+.loadbar .lt{font-weight:700;color:var(--gold);font-size:13.5px;flex:0 0 auto}
+.loadbar .li{font-size:13px;color:var(--muted);line-height:1.5;min-width:0}
+.loadbar .li b{color:var(--text);font-size:15px;font-weight:700}
+.loadbar .bar{display:inline-block;vertical-align:middle;width:72px;height:6px;border-radius:99px;
+  background:rgba(255,255,255,.12);margin-left:8px;overflow:hidden}
+.loadbar .bar i{display:block;height:100%;border-radius:99px;
+  background:linear-gradient(90deg,var(--gold),var(--gold2))}
+.loadbar .bar i.hot{background:linear-gradient(90deg,#fb7185,#f43f5e)}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
 .exit{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);
   border-radius:22px;padding:22px;position:relative;overflow:hidden;transition:.2s}
@@ -3754,6 +3765,14 @@ tr:hover td{background:rgba(255,255,255,.025)}
         <div class="stat"><div class="k">平均纯净度</div><div class="v" id="statPurity">–</div><div class="d" id="statPurityD">加载中…</div></div>
         <div class="stat"><div class="k">节点池存活</div><div class="v" id="statPool">–</div><div class="d" id="statPoolD">加载中…</div></div>
         <div class="stat"><div class="k">探测状态</div><div class="v" id="statProbe">–</div><div class="d" id="statProbeD">加载中…</div></div>
+      </div>
+
+      <div class="loadbar" id="loadBar">
+        <span class="lt">服务器负载</span>
+        <span class="li" id="loadCpu">CPU 加载中…</span>
+        <span class="li" id="loadMem">内存 加载中…</span>
+        <span class="li" id="loadDisk">磁盘 加载中…</span>
+        <span class="li" id="loadUp">运行时长 加载中…</span>
       </div>
 
       <div class="grid" id="exitGrid"><div class="empty">正在加载出口…</div></div>
@@ -4231,7 +4250,7 @@ async function loadExits(silent){
     SHARED_USER = d.shared_user || SHARED_USER;
     $("engineDot").classList.remove("bad");
     $("engineText").textContent = "引擎运行中";
-    renderStats(); renderExits(); renderCountSel();
+    renderStats(); renderServer(d.server); renderExits(); renderCountSel();
     $("sharedUser").textContent = SHARED_USER || "–";
     $("apiExitList").textContent = EXITS.length
       ? EXITS.map(e => "出口" + e.id + " :" + e.port).join(" · ") : "暂无出口";
@@ -4297,6 +4316,33 @@ function renderStats(){
   $("homeSub").textContent = EXITS.length
     ? EXITS.length + " 个出口各自钉一个节点，一号一 IP，互不干扰。"
     : "每个出口各自钉一个节点，一号一 IP，互不干扰。";
+}
+function fmtUptime(sec){
+  if(typeof sec !== "number" || sec < 0) return "–";
+  const d = Math.floor(sec/86400), h = Math.floor(sec%86400/3600), m = Math.floor(sec%3600/60);
+  return d > 0 ? d + " 天 " + h + " 小时" : h > 0 ? h + " 小时 " + m + " 分" : m + " 分钟";
+}
+function loadBarHtml(pct){
+  const p = Math.max(0, Math.min(100, Math.round(pct)));
+  return '<span class="bar"><i class="' + (p >= 90 ? "hot" : "") + '" style="width:' + p + '%"></i></span>';
+}
+function renderServer(s){
+  if(!s) return;
+  if(Array.isArray(s.load) && s.load.length === 3){
+    const cores = s.cpu_count || 1;
+    $("loadCpu").innerHTML = "CPU 负载 <b>" + s.load[0].toFixed(2) + "</b> / " +
+      s.load[1].toFixed(2) + " / " + s.load[2].toFixed(2) + "（" + cores + " 核）" +
+      loadBarHtml(s.load[0] / cores * 100);
+  }
+  if(s.mem_total_mb){
+    $("loadMem").innerHTML = "内存 <b>" + s.mem_used_mb + "MB</b> / " + s.mem_total_mb +
+      "MB（可用 " + s.mem_available_mb + "MB）" + loadBarHtml(s.mem_used_mb / s.mem_total_mb * 100);
+  }
+  if(s.disk_total_gb){
+    $("loadDisk").innerHTML = "磁盘 <b>" + s.disk_used_gb + "GB</b> / " + s.disk_total_gb +
+      "GB（剩 " + s.disk_free_gb + "GB）" + loadBarHtml(s.disk_used_gb / s.disk_total_gb * 100);
+  }
+  $("loadUp").innerHTML = "已运行 <b>" + fmtUptime(s.uptime_sec) + "</b>";
 }
 function renderCountSel(){
   const sel = $("exitCountSel");
@@ -6594,7 +6640,8 @@ def _exit_payload() -> dict[str, Any]:
                       "type": ee.node_type_of(x.get("ip", ""))})
     return {"ok": True, "exits": exits, "nodes": nodes,
             "exit_count": ee.CONFIG.get("exit_count"), "max_exits": ee.MAX_EXITS,
-            "shared_user": shared_user, "probe": ee.probe_meta()}
+            "shared_user": shared_user, "probe": ee.probe_meta(),
+            "server": ee.server_load()}
 
 
 def exits_panel_get(handler: Any, effective_path: str) -> None:
