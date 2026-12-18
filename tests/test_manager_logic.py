@@ -1481,6 +1481,7 @@ class SidebarNavEntryTests(unittest.TestCase):
         self.assertIn('<a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">💬 反馈信息</a>', html)
         self.assertIn('<a href="https://www.youtube.com/@bajiegekeji" target="_blank" rel="noopener">▶️ 视频教程</a>', html)
         self.assertIn('<button id="btnNavCheckUpdate">🔄 更新检查</button>', html)
+        self.assertIn('<a href="https://bandwagonhost.com/aff.php?aff=86437" target="_blank" rel="noopener">🚀 高速 VPS</a>', html)
         # 更新检查复用同一函数，只查询不自动升级
         self.assertIn('$("btnCheckUpdate").addEventListener("click", ev => checkUpdate(ev.currentTarget));', html)
         self.assertIn('$("btnNavCheckUpdate").addEventListener("click", ev => checkUpdate(ev.currentTarget));', html)

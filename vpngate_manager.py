@@ -3745,6 +3745,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
       <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">💬 反馈信息</a>
       <a href="https://www.youtube.com/@bajiegekeji" target="_blank" rel="noopener">▶️ 视频教程</a>
       <button id="btnNavCheckUpdate">🔄 更新检查</button>
+      <a href="https://bandwagonhost.com/aff.php?aff=86437" target="_blank" rel="noopener">🚀 高速 VPS</a>
     </nav>
     <div class="foot"><span class="dot" id="engineDot"></span> <span id="engineText">正在连接引擎…</span><br>
       节点池自动刷新 · 掉线自动换节点<br><span id="sideMeta"></span></div>
