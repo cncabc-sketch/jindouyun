@@ -3577,6 +3577,9 @@ a{color:var(--gold)}
 .nav button.on{color:#fff;background:linear-gradient(90deg,rgba(245,185,66,.22),rgba(255,138,61,.10));
   box-shadow:inset 0 0 0 1px rgba(245,185,66,.45)}
 .side .foot{position:absolute;bottom:22px;left:18px;right:18px;color:var(--muted);font-size:12px;line-height:1.7}
+.side .links{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.side .links a{color:var(--muted);text-decoration:none;font-size:12.5px;transition:.15s}
+.side .links a:hover{color:var(--gold)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 10px var(--green)}
 .dot.bad{background:var(--red);box-shadow:0 0 10px var(--red)}
 .main{flex:1;padding:30px 34px 60px;max-width:1280px;margin:0 auto;width:100%;min-width:0}
@@ -3744,7 +3747,12 @@ tr:hover td{background:rgba(255,255,255,.025)}
       <button data-page="set">⚙️ 设置</button>
     </nav>
     <div class="foot"><span class="dot" id="engineDot"></span> <span id="engineText">正在连接引擎…</span><br>
-      节点池自动刷新 · 掉线自动换节点<br><span id="sideMeta"></span></div>
+      节点池自动刷新 · 掉线自动换节点<br><span id="sideMeta"></span>
+      <div class="links">
+        <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">✈️ TG 交流群</a>
+        <a href="https://www.youtube.com/@bajiegekeji" target="_blank" rel="noopener">▶️ YouTube · 八戒哥科技</a>
+        <a href="https://github.com/cncabc-sketch/jindouyun" target="_blank" rel="noopener">🐙 GitHub 项目</a>
+      </div></div>
   </aside>
 
   <main class="main">
@@ -3980,7 +3988,9 @@ tr:hover td{background:rgba(255,255,255,.025)}
     </section>
 
     <p class="note">筋斗云 V2 · 基于 AimiliVPN 二次开发（GPL-3.0）·
-      TG 群 <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">https://t.me/bajiewankeji</a></p>
+      <a href="https://t.me/bajiewankeji" target="_blank" rel="noopener">TG 交流群</a> ·
+      <a href="https://www.youtube.com/@bajiegekeji" target="_blank" rel="noopener">YouTube · 八戒哥科技</a> ·
+      <a href="https://github.com/cncabc-sketch/jindouyun" target="_blank" rel="noopener">GitHub 项目</a></p>
   </main>
 </div>
 
