@@ -32,7 +32,7 @@
 > TG 交流群：https://t.me/bajiewankeji
 >  同系列简易版：[盘丝洞](https://github.com/cncabc-sketch/pansidong) —— 给现成节点套住宅 IP，一键安装、新手友好
 > 
-> 📺 第 1 集：[我一口气注册了3个Muse账号，全部秒过！没年龄验证、没等待区｜最新Muse注册方法](https://youtu.be/Vhx3PbfrEl4) —— 用筋斗云的住宅 IP 注册 Muse，全过程实录
+> 📺 第 4 集：[别再花钱买住宅IP了！Muse 一键部署，0成本白嫖100%纯净住宅IP，轻松注册muse](https://youtu.be/2UaRha5bi4o) —— 筋斗云搭建教程，全过程实录
 > 
 
 ## 界面预览
