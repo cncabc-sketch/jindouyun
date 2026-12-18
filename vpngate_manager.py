@@ -4243,11 +4243,12 @@ function boundNodeIds(exceptExit){
 }
 
 /* ============ 数据加载 ============ */
+let exitsReloadPending = false;
 async function loadExits(silent){
-  if(exitsLoading) return;
+  if(exitsLoading){ exitsReloadPending = true; return; }
   exitsLoading = true;
   try{
-    const d = await api("./api/exits", {timeout: 20000});
+    const d = await api("./api/exits", {timeout: 60000});
     EXITS = Array.isArray(d.exits) ? d.exits : [];
     POOL = Array.isArray(d.nodes) ? d.nodes : [];
     PROBE = d.probe || null;
@@ -4267,7 +4268,14 @@ async function loadExits(silent){
     if(!EXITS.length)
       $("exitGrid").innerHTML = '<div class="empty">出口加载失败：' + esc(e.message) +
         '<br><button class="btn ghost sm" style="margin-top:12px" onclick="loadExits()">重试</button></div>';
-  }finally{ exitsLoading = false; }
+  }finally{
+    exitsLoading = false;
+    if(exitsReloadPending){ exitsReloadPending = false; loadExits(true); }
+  }
+}
+function patchExitAuth(exitId, fields){
+  const e = findExit(exitId);
+  if(e && fields) Object.assign(e, fields);
 }
 async function loadNodes(silent){
   if(nodesLoading) return;
@@ -5123,7 +5131,8 @@ $("authForm").addEventListener("submit", async ev => {
   const user = $("authUser").value.trim(), pass = $("authPass").value;
   if(!user || !pass){ toast("账号和密码都要填"); return; }
   await busy($("btnSaveAuth"), "保存中…", async () => {
-    await api("./api/exits/set_auth_exit", {body:{exit:Number(authExit), user, pass}});
+    const d = await api("./api/exits/set_auth_exit", {body:{exit:Number(authExit), user, pass}});
+    patchExitAuth(authExit, d.exit_auth); renderExits();
     $("authMask").classList.remove("show");
     toast("出口 " + authExit + " 独立账号已保存 ✅");
     await loadExits(true);
@@ -5132,7 +5141,8 @@ $("authForm").addEventListener("submit", async ev => {
 $("btnClearAuth").addEventListener("click", async ev => {
   if(!confirm("出口 " + authExit + " 恢复使用共用账号？")) return;
   await busy(ev.currentTarget, "处理中…", async () => {
-    await api("./api/exits/clear_auth_exit", {body:{exit:Number(authExit)}});
+    const d = await api("./api/exits/clear_auth_exit", {body:{exit:Number(authExit)}});
+    patchExitAuth(authExit, d.exit_auth); renderExits();
     $("authMask").classList.remove("show");
     toast("出口 " + authExit + " 已恢复共用账号 ✅");
     await loadExits(true);
@@ -5168,7 +5178,10 @@ $("sharedAuthForm").addEventListener("submit", async ev => {
   const user = $("sharedAuthUser").value.trim(), pass = $("sharedAuthPass").value;
   if(!user || !pass){ toast("共用账号和密码都要填"); return; }
   await busy($("btnSaveSharedAuth"), "保存中…", async () => {
-    await api("./api/exits/set_auth", {body:{user, pass}});
+    const d = await api("./api/exits/set_auth", {body:{user, pass}});
+    if(d.shared_user) SHARED_USER = d.shared_user;
+    if(d.exits_auth) Object.keys(d.exits_auth).forEach(id => patchExitAuth(id, d.exits_auth[id]));
+    renderExits();
     $("sharedAuthPass").value = "";
     toast("共用代理账号已更新，全部出口的复制地址已同步 ✅");
     await loadExits(true);
@@ -6637,18 +6650,25 @@ def _engine_boot() -> None:
         print(f"[多出口] 子系统启动失败：{exc}", flush=True)
 
 
+def _exit_auth_fields(exit_id: int, port: int) -> dict[str, Any]:
+    """单口复制凭据字段：设了独立账密用独立的，否则共用。复制代理/导入行/复制全部共用此口径。"""
+    ee = exits_engine
+    user, pw = ee.effective_proxy_auth({"id": exit_id})
+    return {
+        "auth_user": user,
+        "auth_mode": "own" if ee.exit_proxy_auth(exit_id) else "shared",
+        "import_a": f"{PUBLIC_HOST}:{port}:{user}:{pw}" if PUBLIC_HOST else f":{port}:{user}:{pw}",
+        "import_b": f"{user}:{pw}@{PUBLIC_HOST}:{port}" if PUBLIC_HOST else f"{user}:{pw}@:{port}",
+    }
+
+
 def _exit_payload() -> dict[str, Any]:
     ee = exits_engine
     # 不持锁读快照：出口连接中持锁时间长，面板/API 不能被堵住
     if True:
         exits = [ee.exit_public(e) for e in sorted(list(ee.EXITS.values()), key=lambda x: x["id"])]
         for item in exits:
-            e = ee.EXITS[item["id"]]
-            user, pw = ee.effective_proxy_auth(e)
-            item["auth_user"] = user
-            item["auth_mode"] = "own" if ee.exit_proxy_auth(item["id"]) else "shared"
-            item["import_a"] = f"{PUBLIC_HOST}:{item['port']}:{user}:{pw}" if PUBLIC_HOST else f":{item['port']}:{user}:{pw}"
-            item["import_b"] = f"{user}:{pw}@{PUBLIC_HOST}:{item['port']}" if PUBLIC_HOST else f"{user}:{pw}@:{item['port']}"
+            item.update(_exit_auth_fields(item["id"], item["port"]))
         shared_user, _ = ee.proxy_auth_pair()
         pool = ee.load_node_pool()
     nodes: list[dict[str, Any]] = []
@@ -6725,16 +6745,23 @@ def exits_panel_post(handler: Any, effective_path: str) -> None:
         elif effective_path == "/api/exits/set_auth":
             done, err = ee.set_proxy_auth(str(payload.get("user") or ""),
                                           str(payload.get("pass") or ""))
-            handler.send_json({"ok": done, "error": err or None},
+            # 回带全部出口新凭据字段：前端即时刷新复制链接，不等慢速 /api/exits
+            exits_auth = {str(eid): _exit_auth_fields(eid, ee.exit_port(eid))
+                          for eid in sorted(ee.EXITS)} if done else {}
+            handler.send_json({"ok": done, "error": err or None,
+                               "shared_user": ee.proxy_auth_pair()[0] if done else None,
+                               "exits_auth": exits_auth},
                               HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
         elif effective_path == "/api/exits/set_auth_exit":
             done, err = ee.set_exit_proxy_auth(n, str(payload.get("user") or ""),
                                                str(payload.get("pass") or ""))
-            handler.send_json({"ok": done, "error": err or None},
+            handler.send_json({"ok": done, "error": err or None,
+                               "exit_auth": _exit_auth_fields(n, ee.exit_port(n)) if done else None},
                               HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
         elif effective_path == "/api/exits/clear_auth_exit":
             done, err = ee.clear_exit_proxy_auth(n)
-            handler.send_json({"ok": done, "error": err or None},
+            handler.send_json({"ok": done, "error": err or None,
+                               "exit_auth": _exit_auth_fields(n, ee.exit_port(n)) if done else None},
                               HTTPStatus.OK if done else HTTPStatus.BAD_REQUEST)
         elif effective_path == "/api/exits/library_check":
             threading.Thread(target=ee.library_batch_check,

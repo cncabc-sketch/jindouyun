@@ -1494,3 +1494,29 @@ class SidebarNavEntryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExitAuthCopyFieldsTests(unittest.TestCase):
+    """回归：单口独立账密的复制字段必须用独立账密，未设口用共用（2026-12-18 用户实测）。"""
+
+    def test_own_auth_copy_fields_use_own_credentials(self):
+        ee = manager.exits_engine
+        with mock.patch.object(ee, "exit_proxy_auth", return_value=("ownuser", "ownpass123")), \
+             mock.patch.object(ee, "effective_proxy_auth", return_value=("ownuser", "ownpass123")), \
+             mock.patch.object(manager, "PUBLIC_HOST", "example.com"):
+            f = manager._exit_auth_fields(1, 7928)
+        self.assertEqual(f["auth_mode"], "own")
+        self.assertEqual(f["auth_user"], "ownuser")
+        self.assertIn("ownuser:ownpass123@example.com:7928", f["import_b"])
+        self.assertIn("example.com:7928:ownuser:ownpass123", f["import_a"])
+        self.assertNotIn("shareduser", f["import_b"])
+
+    def test_shared_auth_copy_fields_use_shared_credentials(self):
+        ee = manager.exits_engine
+        with mock.patch.object(ee, "exit_proxy_auth", return_value=None), \
+             mock.patch.object(ee, "effective_proxy_auth", return_value=("shareduser", "sharedpass123")), \
+             mock.patch.object(manager, "PUBLIC_HOST", ""):
+            f = manager._exit_auth_fields(2, 7929)
+        self.assertEqual(f["auth_mode"], "shared")
+        self.assertEqual(f["import_b"], "shareduser:sharedpass123@:7929")
+        self.assertEqual(f["import_a"], ":7929:shareduser:sharedpass123")
