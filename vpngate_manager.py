@@ -140,7 +140,7 @@ DEPLOYMENT_MODE_LABEL = "Docker 容器" if DEPLOYMENT_MODE == "docker" else "Pyt
 UPDATE_COMMAND = (
     "docker compose pull && docker compose up -d"
     if DEPLOYMENT_MODE == "docker"
-    else "ml update"
+    else "jdy update"
 )
 
 ROOT_DIR = Path(sys.executable).resolve().parent if globals().get("__compiled__") else Path(__file__).resolve().parent

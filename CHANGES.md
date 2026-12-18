@@ -8,6 +8,7 @@
 - 新版 UI：出口仪表盘、纯净度与共享风险分开标（共享为估算）、挑 IP 弹窗、节点池直切菜单、驱动 API 页、设置与日志、手机适配
 - 安全：首次安装随机面板/代理/API 凭据；上游默认安全后缀自动轮换为随机；清除硬编码生产地址
 - 老单连接停用，多出口接管代理口；V1 配置自动迁移为出口 1 策略
+- 管理命令改名：`ml` → `jdy`（与盘丝洞同名冲突，后装会顶掉先装）；安装时自动清理带 JindouYun 标记的旧版 `/usr/bin/ml`，其他产品的 `ml` 不动
 - 订阅输出本期不做，留后续版本
 
 本项目（筋斗云 JindouYun）fork 自 [baoweise-bot/aimili-vpngate](https://github.com/baoweise-bot/aimili-vpngate) v2.1.5，

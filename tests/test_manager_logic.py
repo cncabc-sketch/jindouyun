@@ -916,12 +916,12 @@ class ManagerLogicTests(unittest.TestCase):
             mock.patch.object(manager, "fetch_api_text", return_value=json.dumps(release)),
             mock.patch.object(manager, "DEPLOYMENT_MODE", "source"),
             mock.patch.object(manager, "DEPLOYMENT_MODE_LABEL", "Python 源码"),
-            mock.patch.object(manager, "UPDATE_COMMAND", "ml update"),
+            mock.patch.object(manager, "UPDATE_COMMAND", "jdy update"),
         ):
             result = manager.check_latest_release()
 
         self.assertEqual("source", result["deployment_mode"])
-        self.assertEqual("ml update", result["update_command"])
+        self.assertEqual("jdy update", result["update_command"])
 
     def test_latest_release_check_reports_docker_update_command(self) -> None:
         release = {"tag_name": "v2.2.0", "draft": False, "prerelease": False}

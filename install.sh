@@ -168,10 +168,10 @@ else
     echo -e "${YELLOW}警告: 未能检测到 systemd 或 OpenRC，请手动管理服务。${PLAIN}"
 fi
 
-# 6. Configure global command shortcut "ml"
-echo -e "\n${YELLOW}[4/4] 正在创建全局命令快捷接口 'ml'...${PLAIN}"
-echo -e "  -> 正在写入管理脚本 /usr/bin/ml ..."
-cat > /usr/bin/ml <<'EOF'
+# 6. Configure global command shortcut "jdy"
+echo -e "\n${YELLOW}[4/4] 正在创建全局命令快捷接口 'jdy'...${PLAIN}"
+echo -e "  -> 正在写入管理脚本 /usr/bin/jdy ..."
+cat > /usr/bin/jdy <<'EOF'
 #!/usr/bin/env python3
 import sys
 import os
@@ -595,8 +595,16 @@ def uninstall_service():
             except Exception:
                 pass
         try:
-            os.unlink("/usr/bin/ml")
+            os.unlink("/usr/bin/jdy")
         except FileNotFoundError:
+            pass
+        # Legacy cleanup: remove /usr/bin/ml only if it is an old JindouYun
+        # script (carries our marker). Never touch another product's ml.
+        try:
+            with open("/usr/bin/ml", "r", encoding="utf-8", errors="ignore") as f:
+                if "JindouYun" in f.read():
+                    os.unlink("/usr/bin/ml")
+        except (FileNotFoundError, OSError):
             pass
         if shutil.which("ip"):
             subprocess.run(["ip", "route", "flush", "table", "100"], check=False)
@@ -896,15 +904,15 @@ def main():
         sys.exit(0)
         
     options = {
-        '1': ("启动服务 (ml start)", start_service),
-        '2': ("停止服务 (ml stop)", stop_service),
-        '3': ("重启服务 (ml restart)", restart_service),
-        '4': ("日志监控 (ml logs)", show_logs),
-        '5': ("网页配置 (ml web)", configure_web),
-        '6': ("端口配置 (ml port)", configure_port),
-        '7': ("账号密码 (ml password)", configure_credentials),
-        '8': ("一键更新 (ml update)", update_service),
-        '9': ("完全卸载 (ml uninstall)", uninstall_service),
+        '1': ("启动服务 (jdy start)", start_service),
+        '2': ("停止服务 (jdy stop)", stop_service),
+        '3': ("重启服务 (jdy restart)", restart_service),
+        '4': ("日志监控 (jdy logs)", show_logs),
+        '5': ("网页配置 (jdy web)", configure_web),
+        '6': ("端口配置 (jdy port)", configure_port),
+        '7': ("账号密码 (jdy password)", configure_credentials),
+        '8': ("一键更新 (jdy update)", update_service),
+        '9': ("完全卸载 (jdy uninstall)", uninstall_service),
         '0': ("退出终端", None)
     }
     
@@ -977,7 +985,15 @@ def main():
 if __name__ == "__main__":
     main()
 EOF
-chmod +x /usr/bin/ml
+chmod +x /usr/bin/jdy
+
+# Legacy cleanup: older JindouYun versions installed the management command as
+# /usr/bin/ml, which collides with other products using the same name.
+# Remove it only if it carries our marker; never touch another product's ml.
+if [ -f /usr/bin/ml ] && grep -q "JindouYun" /usr/bin/ml 2>/dev/null; then
+    echo -e "  -> 检测到旧版筋斗云管理命令 /usr/bin/ml，已改名为 jdy，正在清理旧命令..."
+    rm -f /usr/bin/ml
+fi
 
 # 7. Configure Custom parameters (First-time installation check)
 AUTH_FILE="${INSTALL_DIR}/vpngate_data/ui_auth.json"
@@ -1215,9 +1231,9 @@ echo -e "  * 多出口代理口:    ${BLUE}${PUBLIC_IP}:7928-7935${PLAIN}（默�
 echo -e "  * 安全组提醒:      云厂商安全组放行 ${YELLOW}${UI_PORT}${PLAIN} 与 ${YELLOW}7928-7935${PLAIN}（TCP）"
 echo -e "  * 驱动 API 令牌:   ${YELLOW}${INSTALL_DIR}/vpngate_data/engine/api_token${PLAIN}（首次启动生成）"
 echo -e " --------------------------------------------------------"
-echo -e "  * 快速状态指令:   ${YELLOW}ml status${PLAIN}  或  ${YELLOW}ml${PLAIN}"
-echo -e "  * 查看实时日志:   ${YELLOW}ml logs${PLAIN}"
-echo -e "  * 停止服务:       ${YELLOW}ml stop${PLAIN}"
-echo -e "  * 重启服务:       ${YELLOW}ml restart${PLAIN}"
+echo -e "  * 快速状态指令:   ${YELLOW}jdy status${PLAIN}  或  ${YELLOW}jdy${PLAIN}"
+echo -e "  * 查看实时日志:   ${YELLOW}jdy logs${PLAIN}"
+echo -e "  * 停止服务:       ${YELLOW}jdy stop${PLAIN}"
+echo -e "  * 重启服务:       ${YELLOW}jdy restart${PLAIN}"
 echo -e "=========================================================="
 echo
