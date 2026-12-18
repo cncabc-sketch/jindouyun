@@ -37,19 +37,23 @@
 
 ## 界面预览
 
-节点列表按纯净度从高到低排，最干净的一眼就能挑出来；脏的（0 分）沉底，没测过的排最后：
+> 以下为 V2 新版面板截图（演示数据渲染，IP 为文档示例地址）。
 
-![节点列表（日本）：纯净度 97 分排在最前，0 分高风险沉底](docs/images/panel-nodes-jp.png)
+**出口总览**：每个出口各自钉一个节点，一号一 IP；纯净度、共享风险、延迟、服务器负载一眼看清。
 
-![节点列表（韩国）：批量检测进行中，98 分纯净在最上方](docs/images/panel-nodes-kr.png)
+![出口总览](docs/screenshots/panel-overview.png)
 
-代理设置里锁定国家 + 住宅 IP，节点断了自动换同地区最干净的：
+**节点池**：按国家/类型/状态筛选、按纯净度排序，看中哪个 IP 点行尾「切到出口」直接切换。
 
-![代理设置：固定地区模式，锁定日本 + 住宅 IP](docs/images/panel-proxy-settings.png)
+![节点池](docs/screenshots/panel-pool.png)
 
-网关自带出口检测，当前出口 IP 和延迟一目了然：
+**设置**：选线与探测、共用代理账号、面板账号、Scamalytics 纯净度数据源都在一页。
 
-![网关设置与自检：本地代理出口检测](docs/images/panel-gateway.png)
+![设置](docs/screenshots/panel-settings.png)
+
+**驱动 API**：让脚本和 AI 助手直接驱动筋斗云，查出口、切节点、列节点池。
+
+![驱动 API](docs/screenshots/panel-api.png)
 
 ## 相比原版的增强
 
