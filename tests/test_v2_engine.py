@@ -163,6 +163,75 @@ class ApplyExitCountWithFailedExitTests(unittest.TestCase):
         self.assertEqual(ee.EXITS[3]["status"], "failed")
         self.assertEqual(ee.EXITS[4]["status"], "stopped")
 
+class FixedNodeFallbackTests(unittest.TestCase):
+    """回归（2026-12-21）：固定节点消失/连不上时同国补选并回写钉子，
+    不得死磕已消失节点永不自愈。"""
+
+    FIXED = {"id": "JP_1.1.1.1_1194_tcp", "ip": "1.1.1.1",
+             "country": "JP", "score": 98}
+    FALLBACK = {"id": "JP_2.2.2.2_1194_tcp", "ip": "2.2.2.2",
+                "country": "JP", "score": 97}
+
+    def setUp(self):
+        self._saved_exits = ee.EXITS
+        self._saved_config = ee.CONFIG
+        ee.EXITS = {1: ee.new_exit(1)}
+        ee.CONFIG = {"exit_count": 4, "nodes": {}, "policies": {
+            "1": {"country": "JP", "ip_type": "residential",
+                  "mode": "fixed", "fixed_node_id": self.FIXED["id"]}}}
+
+    def tearDown(self):
+        ee.EXITS = self._saved_exits
+        ee.CONFIG = self._saved_config
+
+    def _run(self, pool, fallback, fail_ids=()):
+        def fake_openvpn(e, node_id):
+            return (False, "连不上（测试）") if node_id in fail_ids else (True, "")
+        with mock.patch.object(ee, "load_node_pool", return_value=pool), \
+             mock.patch.object(ee, "_policy_candidates",
+                               return_value=fallback) as pick, \
+             mock.patch.object(ee, "start_openvpn", side_effect=fake_openvpn), \
+             mock.patch.object(ee, "setup_policy_routing", return_value=True), \
+             mock.patch.object(ee, "ensure_proxy_running"), \
+             mock.patch.object(ee, "check_exit_ip",
+                               side_effect=lambda e: e["node_ip"]), \
+             mock.patch.object(ee, "verify_exit_country", return_value=""), \
+             mock.patch.object(ee, "note_node_failure"), \
+             mock.patch.object(ee, "stop_openvpn"), \
+             mock.patch.object(ee, "cleanup_policy_routing"), \
+             mock.patch.object(ee, "save_config"), \
+             mock.patch.object(ee, "save_state"), \
+             mock.patch.object(ee.time, "sleep"):
+            ok, err = ee.start_exit(1)
+        return ok, err, pick
+
+    def test_fixed_node_gone_falls_back_same_country_and_repins(self):
+        ok, err, pick = self._run([self.FALLBACK], [self.FALLBACK])
+        self.assertTrue(ok, err)
+        self.assertEqual(ee.EXITS[1]["node_id"], self.FALLBACK["id"])
+        self.assertEqual(ee.CONFIG["policies"]["1"]["fixed_node_id"],
+                         self.FALLBACK["id"])
+        # 补选必须锁同国同类型、且排除原固定节点
+        args, kwargs = pick.call_args
+        self.assertEqual(args[3], "JP")
+        self.assertEqual(args[4], "residential")
+        self.assertIn(self.FIXED["id"], args[2])
+
+    def test_fixed_node_unreachable_falls_back_and_repins(self):
+        ok, err, _ = self._run([self.FIXED, self.FALLBACK], [self.FALLBACK],
+                               fail_ids={self.FIXED["id"]})
+        self.assertTrue(ok, err)
+        self.assertEqual(ee.CONFIG["policies"]["1"]["fixed_node_id"],
+                         self.FALLBACK["id"])
+
+    def test_fixed_node_gone_no_fallback_keeps_pin_and_fails(self):
+        ok, err, _ = self._run([], [])
+        self.assertFalse(ok)
+        self.assertIn("不在节点池", err)
+        self.assertEqual(ee.CONFIG["policies"]["1"]["fixed_node_id"],
+                         self.FIXED["id"])
+
+
 class ServerLoadTests(unittest.TestCase):
     def test_server_load_shape_and_cache(self):
         ee._LOAD_CACHE["data"] = None

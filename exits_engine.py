@@ -1351,9 +1351,10 @@ def exit_policy(n: int) -> dict:
     """出口 n 的选线策略 {country, ip_type, mode, fixed_node_id}。
 
     扩展（承接「固定 IP 模式」）：mode=auto 为选线模式（按国家+
-    类型自动挑、自动换）；mode=fixed 为固定模式，钉死 fixed_node_id，
-    隧道断了只重连该节点、节点不在池或连不上保持失败，绝不自动换节点。
-    无策略时 country 空、ip_type=any、mode=auto。"""
+    类型自动挑、自动换）；mode=fixed 为固定模式，优先重连 fixed_node_id，
+    该节点不在池或连不上时按同国同类型自动补选，补选成功后把
+    fixed_node_id 更新为新节点（2026-12-21 修复：旧逻辑死磕已消失的
+    固定节点、永不自愈）。无策略时 country 空、ip_type=any、mode=auto。"""
     p = (CONFIG.get("policies", {}) or {}).get(str(n)) or {}
     cc = p.get("country", "") or ""
     if cc not in POOL_COUNTRIES:
@@ -1425,12 +1426,25 @@ def start_exit(n: int, node_id: str | None = None, max_candidates: int = 8,
         if _fixed_id and not node_id:
             _fnode = next((x for x in load_node_pool(apply_probe_filter=False)
                            if x["id"] == _fixed_id), None)
-            if _fnode is None:
+            # 固定节点优先，但不在池/连不上时同国同类型补选（不跨国）；
+            # 补选候选排在固定节点之后，成功后在上线处回写 fixed_node_id。
+            _cc = pol["country"] or node_country(_fixed_id)
+            _fallback = []
+            if _cc:
+                _fallback = _policy_candidates(
+                    e, pool, exclude | {_fixed_id}, _cc, eff_type,
+                    max_candidates, exclude_ips=exclude_ips)
+            if _fnode is None and not _fallback:
                 e["status"] = "failed"
-                e["fail_reason"] = f"固定节点 {_fixed_id} 不在节点池（固定模式不自动换节点）"
+                e["fail_reason"] = (
+                    f"固定节点 {_fixed_id} 不在节点池"
+                    + (f"，同国（{_cc}）无可用候选" if _cc else ""))
                 save_state()
                 return False, e["fail_reason"]
-            candidates = [_fnode]
+            if _fnode is None:
+                log(f"[出口{n}] 固定节点 {_fixed_id} 不在节点池，"
+                    f"按同国（{_cc}）同类型自动补选")
+            candidates = ([_fnode] if _fnode is not None else []) + _fallback
         elif node_id:
             node = next((x for x in pool if x["id"] == node_id), None)
             if node is not None:
@@ -1531,6 +1545,14 @@ def start_exit(n: int, node_id: str | None = None, max_candidates: int = 8,
             e["retry_attempts"] = 0
             e["next_retry_at"] = 0.0
             e["zombie_fails"] = 0
+            if _fixed_id and cand["id"] != _fixed_id:
+                _pol = dict((CONFIG.get("policies", {}) or {}).get(str(n)) or {})
+                _pol["mode"] = "fixed"
+                _pol["fixed_node_id"] = cand["id"]
+                if cand.get("country"):
+                    _pol["country"] = cand["country"]
+                CONFIG.setdefault("policies", {})[str(n)] = _pol
+                log(f"[出口{n}] 固定节点已由 {_fixed_id} 补选更新为 {cand['id']}")
             CONFIG.setdefault("nodes", {})[str(n)] = cand["id"]
             save_config()
             save_state()
@@ -1937,7 +1959,7 @@ def _watchdog_dead_proc(n: int, e: dict) -> None:
     log(f"[出口{n}] 看门狗重连失败：{err}")
     recovered = False
     if exit_policy(n).get("mode") == "fixed":
-        log(f"[出口{n}] 看门狗：固定模式，仅重试固定节点（不补选）")
+        log(f"[出口{n}] 看门狗：固定模式，先重试固定节点，死了同国补选")
         ok3, err3 = start_exit(n)
         if ok3:
             recovered = True
@@ -2294,8 +2316,8 @@ def set_exit_mode(n: int, mode: str) -> tuple[bool, str]:
 def set_exit_fixed(n: int, node_id: str) -> tuple[bool, str]:
     """承接老版「固定 IP 模式」的按出口实现。
 
-    node_id 非空：该出口进入固定模式并立即切换到该节点（只试这一个，
-    失败保持失败、不兜底换节点）；node_id 为空：退出固定模式回到选线，
+    node_id 非空：该出口进入固定模式并立即切换到该节点（该节点连不上
+    时同国同类型补选并回写固定节点）；node_id 为空：退出固定模式回到选线，
     并按当前选线策略重新挑节点上线。"""
     with LOCK:
         pol = dict((CONFIG.get("policies", {}) or {}).get(str(n)) or {})
@@ -2320,10 +2342,13 @@ def set_exit_fixed(n: int, node_id: str) -> tuple[bool, str]:
             save_config()
             log(f"[出口{n}] 固定模式：钉死节点 {node_id}")
             stop_exit(n)
-            ok, err = start_exit(n, node_id)
+            ok, err = start_exit(n)
             if ok:
+                _actual = (CONFIG.get("nodes", {}) or {}).get(str(n), node_id)
+                if _actual != node_id:
+                    return True, f"固定节点连不上，已同国补选并固定到节点 {_actual}"
                 return True, f"已固定到节点 {node_id}"
-            return False, f"固定节点连接失败（固定模式不自动换节点）：{err}"
+            return False, f"固定节点连接失败（同国补选亦无可用）：{err}"
         pol["mode"] = "auto"
         pol["fixed_node_id"] = ""
         CONFIG.setdefault("policies", {})[str(n)] = pol
